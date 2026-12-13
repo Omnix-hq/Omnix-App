@@ -56,6 +56,13 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
     return item;
   }
 
+  function field(tag, className, label, value) {
+    const cell = element(tag, className);
+    cell.setAttribute('role', 'cell');
+    cell.append(element('span', 'on-visually-hidden on-task-field-label', label + ': '), element('span', '', value));
+    return cell;
+  }
+
   function renderRows() {
     const results = view.querySelector('.on-task-results');
     results.replaceChildren();
@@ -100,16 +107,31 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
       return;
     }
     const list = element('div', 'on-task-list');
-    const headings = element('div', 'on-task-columns');
-    const columns = ['Task', 'Status', desktop ? 'Assignee' : 'Owner', 'Due date'];
-    for (const label of columns) headings.append(element('span', '', label));
-    headings.setAttribute('aria-hidden', 'true');
+    list.setAttribute('role', 'table');
+    list.setAttribute('aria-label', 'Tasks');
+    const headings = element('div', 'on-task-columns on-task-headings');
+    headings.setAttribute('role', 'row');
+    const columns = [
+      ['task', 'Task'], ['status', 'Status'], ['owner', desktop ? 'Assignee' : 'Owner'], ['due', 'Due date'],
+    ];
+    for (const [key, label] of columns) {
+      const heading = element('span', '', label);
+      heading.id = 'on-task-heading-' + key;
+      heading.setAttribute('role', 'columnheader');
+      headings.append(heading);
+    }
     list.append(headings);
     for (const task of displayed) {
       const row = element('article', 'on-task-columns');
-      row.append(taskName(task), element('span', 'on-task-status', names[task.status] || task.status),
-        element('span', 'on-task-owner', task.owner_name || (task.owner_user_id ? 'Workspace member' : 'Unassigned')));
-      row.append(element('time', '', displayDate(task.due_date)));
+      row.setAttribute('role', 'row');
+      const name = element('span', 'on-task-name');
+      name.setAttribute('role', 'cell');
+      name.append(element('span', 'on-visually-hidden on-task-field-label', 'Task: '), taskName(task));
+      row.append(name,
+        field('span', 'on-task-status', 'Status', names[task.status] || task.status),
+        field('span', 'on-task-owner', desktop ? 'Assignee' : 'Owner',
+          task.owner_name || (task.owner_user_id ? 'Workspace member' : 'Unassigned')),
+        field('time', '', 'Due date', displayDate(task.due_date)));
       list.append(row);
     }
     results.append(list);
