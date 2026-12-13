@@ -16,9 +16,9 @@ public final class PushRegistrationTest {
     private static final String ACCOUNT_B = "22222222-2222-2222-2222-222222222222";
 
     private static final class MemoryStorage implements PushRegistration.Storage {
-        private final Map<String, String> values = new HashMap<>();
+        private final Map<String, Object> values = new HashMap<>();
 
-        @Override public String get(String key) {
+        @Override public Object get(String key) {
             return values.get(key);
         }
 
@@ -28,6 +28,10 @@ public final class PushRegistrationTest {
 
         @Override public void remove(String key) {
             values.remove(key);
+        }
+
+        void putLegacy(String key, Object value) {
+            values.put(key, value);
         }
     }
 
@@ -117,13 +121,15 @@ public final class PushRegistrationTest {
     }
 
     @Test
-    public void upgradedFromPutLongUpdatedReadsCorrectlyWithGetString() throws Exception {
+    public void upgradedInstallationReadsUpdatedStoredAsALong() throws Exception {
         Harness harness = new Harness();
-        long oldUpdated = System.currentTimeMillis();
-        harness.storage.set(PushRegistration.UPDATED, String.valueOf(oldUpdated));
-        harness.now = oldUpdated;
+        harness.push.register(ACCOUNT_A);
+        harness.storage.putLegacy("updated", harness.now);
+        assertTrue(harness.push.enabled(ACCOUNT_A));
         assertFalse(harness.push.due(ACCOUNT_A));
         harness.now += PushRegistration.DAY + 1;
         assertTrue(harness.push.due(ACCOUNT_A));
+        harness.push.register(ACCOUNT_A);
+        assertFalse(harness.push.due(ACCOUNT_A));
     }
 }

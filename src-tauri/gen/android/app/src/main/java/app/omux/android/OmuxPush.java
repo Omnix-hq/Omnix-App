@@ -42,8 +42,8 @@ public final class OmuxPush extends FirebaseMessagingService {
     static PushRegistration.Storage storage(Context context) {
         SharedPreferences preferences = settings(context);
         return new PushRegistration.Storage() {
-            @Override public String get(String key) {
-                return preferences.getString(key, null);
+            @Override public Object get(String key) {
+                return preferences.getAll().get(key);
             }
 
             @Override public void set(String key, String value) {

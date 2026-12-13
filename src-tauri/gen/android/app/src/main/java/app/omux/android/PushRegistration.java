@@ -9,7 +9,7 @@ final class PushRegistration {
     private static final String UPDATED = "updated";
 
     interface Storage {
-        String get(String key);
+        Object get(String key);
 
         void set(String key, String value);
 
@@ -85,7 +85,7 @@ final class PushRegistration {
     }
 
     private String stored(String key, String fallback) {
-        String value = storage.get(key);
-        return value == null ? fallback : value;
+        Object value = storage.get(key);
+        return value == null ? fallback : String.valueOf(value);
     }
 }
