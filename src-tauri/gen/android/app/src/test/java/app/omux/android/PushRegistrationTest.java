@@ -115,4 +115,15 @@ public final class PushRegistrationTest {
         harness.push.unregister("", ACCOUNT_A);
         assertTrue(harness.calls.isEmpty());
     }
+
+    @Test
+    public void upgradedFromPutLongUpdatedReadsCorrectlyWithGetString() throws Exception {
+        Harness harness = new Harness();
+        long oldUpdated = System.currentTimeMillis();
+        harness.storage.set(PushRegistration.UPDATED, String.valueOf(oldUpdated));
+        harness.now = oldUpdated;
+        assertFalse(harness.push.due(ACCOUNT_A));
+        harness.now += PushRegistration.DAY + 1;
+        assertTrue(harness.push.due(ACCOUNT_A));
+    }
 }
