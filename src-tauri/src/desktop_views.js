@@ -48,7 +48,7 @@ function desktopViews(icons) {
     const photo = profilePhoto(profile?.avatar_url);
     const footer = `<button type="button" class="profile-button plain" aria-label="Settings" data-action="nav:/settings">${photo ? `<img src="${escape(photo)}" alt="" class="avatar">` : avatar(name)}<span class="grow">${escape(name)}</span>${icon('Settings')}</button>`;
     const title = view.thread?.title || labels[path] || 'Home';
-    const topbar = path === '/dashboard' ? go('Search', '/search', 'Search') : path === '/chat' && view.thread ? tools(button(view.evidence ? 'Hide sources' : 'Sources', 'evidence', 'PanelRight'), button('Conversation options', 'chat-options', 'MoreHorizontal', 'plain', true)) : path === '/chat' ? go('Conversations', '/history', 'History') : path === '/conversations' ? button('New discussion', 'create', 'Plus', 'primary') : view.details ? tools(button('Edit', 'edit', 'SquarePen'), button('Record options', 'record-options', 'MoreHorizontal', 'plain', true)) : '';
+    const topbar = path === '/dashboard' ? go('Search', '/search', 'Search') : path === '/chat' && view.thread ? tools(button(view.evidence ? 'Hide sources' : 'Sources', 'evidence', 'PanelRight', '', false, 'data-source-trigger="toolbar"'), button('Conversation options', 'chat-options', 'MoreHorizontal', 'plain', true)) : path === '/chat' ? go('Conversations', '/history', 'History') : path === '/conversations' ? button('New discussion', 'create', 'Plus', 'primary') : view.details ? tools(button('Edit', 'edit', 'SquarePen'), button('Record options', 'record-options', 'MoreHorizontal', 'plain', true)) : '';
     const chrome = `<header class="titlebar" data-tauri-drag-region="deep"><div class="row">${button('Toggle navigation', 'collapse', 'PanelLeft', 'plain', true, `aria-expanded="${!collapsed}" data-tauri-drag-region="false"`)}</div><span>Omnix</span></header>`;
     const update = view.appUpdate ? button('Update', 'app-update', 'Download', 'update-button', collapsed, 'aria-haspopup="dialog"') : '';
     return `<div class="window">${chrome}<div class="shell${collapsed ? ' collapsed' : ''}"><aside class="sidebar">${selector}${rail}${update}${footer}</aside><div class="surface"><div class="crumb"><span class="row">${escape(workspace?.name || 'Omnix')}${icon('ChevronRight')}<strong>${escape(title)}</strong></span>${topbar}</div><div class="viewport">${body}</div></div></div></div>`;
@@ -86,13 +86,25 @@ function desktopViews(icons) {
     return escape(value).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   }
 
+  function sourceTrigger(message, source, control) {
+    const key = JSON.stringify([message.id || message.created_at, source.id || source.url || source.title, source.label, control]);
+    return `data-source-trigger="${escape(key)}"`;
+  }
+
   function answerBody(message, index) {
+    const occurrences = new Map();
     return textBody(message.content).replace(/\[([SW]\d{1,4})\]/g, (citation, label) => {
       const position = message.sources?.findIndex(source => source.label === label) ?? -1;
       const fallback = label[0] === 'S' ? Number(label.slice(1)) - 1 : -1;
-      const source = position >= 0 ? position : fallback;
-      return source >= 0 && source < (message.sources?.length || 0)
-        ? button(String(source + 1), `source:${index}:${source}`, '', 'selected citation') : citation;
+      const sourceIndex = position >= 0 ? position : fallback;
+      const source = message.sources?.[sourceIndex];
+      if (!source) return citation;
+      const occurrence = (occurrences.get(label) || 0) + 1;
+      occurrences.set(label, occurrence);
+      const name = `Source ${sourceIndex + 1}${source.title ? ': ' + source.title : ''}`;
+      const trigger = sourceTrigger(message, source, `${label}:${occurrence}`);
+      return button(String(sourceIndex + 1), `source:${index}:${sourceIndex}`, '', 'selected citation', false,
+        `${trigger} aria-label="${escape(name)}"`);
     });
   }
 
@@ -100,11 +112,11 @@ function desktopViews(icons) {
     const sourceItems = view.messages.flatMap((message, index) => (message.sources || []).map((source, position) => ({ source, key: `${index}:${position}` })));
     const messages = view.messages.map((message, index) => message.role === 'user'
       ? `<p class="bubble">${textBody(message.content)}</p>`
-      : `<article class="message"><div class="row">${mark}<strong>Omnix</strong><small>${time(message.created_at)}</small></div>${message.content ? `<div class="answer">${answerBody(message, index)}</div>` : ''}${message.sources?.length ? tools(...message.sources.map((source, position) => button(source.title || 'Source ' + (position + 1), `source:${index}:${position}`, 'FileText'))) : ''}</article>`).join('');
+      : `<article class="message"><div class="row">${mark}<strong>Omnix</strong><small>${time(message.created_at)}</small></div>${message.content ? `<div class="answer">${answerBody(message, index)}</div>` : ''}${message.sources?.length ? tools(...message.sources.map((source, position) => button(source.title || 'Source ' + (position + 1), `source:${index}:${position}`, 'FileText', '', false, sourceTrigger(message, source, 'list')))) : ''}</article>`).join('');
     const selected = sourceItems.find(item => item.key === view.evidence)?.source || sourceItems.at(-1)?.source;
     const sourceLink = selected && safeURL(selected.url);
     const inspector = view.evidence ? `<aside class="inspector" aria-label="Sources"><div class="row spread"><h2>Sources</h2>${button('Close sources', 'evidence', 'X', 'plain', true)}</div>${segments(['Evidence', 'All sources'], view.sourceTab)}${view.sourceTab === 'Evidence' && selected ? `<div class="card"><h3>${escape(selected.title || 'Source')}</h3><p>${escape(selected.excerpt || selected.snippet || selected.quote || selected.content || '')}</p>${sourceLink ? `<a href="${escape(sourceLink)}" target="_blank" rel="noopener noreferrer">Open source ${icon('ExternalLink')}</a>` : ''}</div>` : ''}${sourceItems.length ? sourceItems.map(item => button(item.source.title || 'Source', 'source:' + item.key, 'FileText')).join('') : '<p>No sources for this conversation yet.</p>'}</aside>` : '';
-    const sources = view.phone && sourceItems.length ? button('Sources', 'evidence', 'PanelRight') : '';
+    const sources = view.phone && sourceItems.length ? button('Sources', 'evidence', 'PanelRight', '', false, 'data-source-trigger="toolbar"') : '';
     return `<div class="chat-layout${inspector ? ' with-drawer' : ''}"><main><div><h2>${escape(view.thread.title || 'Conversation')}</h2><small>${escape(view.workspace.name)}${view.thread.updated_at ? ' · ' + date(view.thread.updated_at) : ''}</small></div><div class="transcript" aria-label="Messages"><div class="message-list">${messages}${sources}${view.streaming && !view.messages.at(-1)?.content ? '<p role="status">Checking workspace sources…</p>' : ''}${view.chatError ? notice('Couldn’t complete the response', view.chatError, 'error') + button('Retry', 'chat-retry', 'RefreshCw') : ''}</div></div>${composer(view, 'follow')}</main>${inspector}</div>`;
   }
 

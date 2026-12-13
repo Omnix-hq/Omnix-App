@@ -61,6 +61,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   let editName = false;
   let dialogOrigin;
   let dialogSubmit;
+  let dialogRestoreFocus;
+  let sourceOrigin;
   let toastTimer;
   let onlineSessionLostAt;
   let online = navigator.onLine;
@@ -220,7 +222,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       dialogSubmit = null;
       const origin = !dialogOrigin?.isConnected && dialog.classList.contains('phone-mode-switcher')
         ? canvas.querySelector('[data-action="mobile-mode"]') : dialogOrigin;
-      origin?.focus({ preventScroll: true });
+      if (dialogRestoreFocus) dialogRestoreFocus();
+      else origin?.focus({ preventScroll: true });
+      dialogRestoreFocus = null;
       dialogOrigin = null;
       showPendingUpdate();
     });
@@ -237,6 +241,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   function render() {
     if (!canvas) return;
     const focused = root.activeElement;
+    const inspectorAction = focused?.closest('.inspector') ? focused.dataset.action || '' : null;
+    const focusedSource = focused?.dataset.sourceTrigger;
     const field = ['draft', 'search'].includes(focused?.id) ? focused.id : '';
     const selection = field ? [focused.selectionStart, focused.selectionEnd] : [];
     if (field === 'search') selection.push(focused.selectionDirection);
@@ -266,6 +272,12 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       target?.focus({ preventScroll: true });
       if (selection[0] !== null) target?.setSelectionRange(...selection);
     }
+    if (inspectorAction !== null) {
+      const inspector = canvas.querySelector('.inspector');
+      const selector = inspectorAction ? `[data-action="${CSS.escape(inspectorAction)}"]` : 'a';
+      (inspector?.querySelector(selector) || inspector?.querySelector('[data-action="evidence"]'))?.focus();
+    }
+    if (focusedSource && state.thread && !state.evidence) focusSourceTrigger(focusedSource);
     showPendingUpdate();
   }
 
@@ -392,6 +404,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     state.channel = null;
     state.messages = [];
     state.evidence = '';
+    sourceOrigin = null;
     state.chatError = '';
     state.streaming = false;
     state.busy = false;
@@ -728,9 +741,10 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     toastTimer = setTimeout(() => { feedback.textContent = ''; }, 4200);
   }
 
-  function showDialog(title, body, { anchor, submit, description = '', closeButton = true } = {}) {
+  function showDialog(title, body, { anchor, submit, description = '', closeButton = true, restoreFocus } = {}) {
     dialogOrigin = root.activeElement;
     dialogSubmit = submit;
+    dialogRestoreFocus = restoreFocus;
     dialog.className = anchor ? 'anchored' : '';
     if (anchor) {
       const box = anchor.getBoundingClientRect();
@@ -748,6 +762,20 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
 
   function closeDialog() {
     if (dialog.open) dialog.close();
+  }
+
+  function focusSourceTrigger(origin) {
+    const triggers = canvas.querySelectorAll('[data-source-trigger]');
+    const trigger = Array.from(triggers).find(button => button.dataset.sourceTrigger === origin);
+    (trigger || canvas.querySelector('[data-source-trigger="toolbar"]') || root.getElementById('draft'))?.focus();
+  }
+
+  function closeSourceInspector() {
+    const origin = sourceOrigin;
+    sourceOrigin = null;
+    state.evidence = '';
+    render();
+    focusSourceTrigger(origin);
   }
 
   function switcher(anchor) {
@@ -1234,18 +1262,28 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           break;
         }
         case 'evidence':
-        case 'source':
-          state.evidence = name === 'source' ? value : state.evidence ? '' : 'latest';
-          state.sourceTab = 'Evidence';
+        case 'source': {
+          const origin = target.dataset.sourceTrigger;
           if (phone) {
             const sources = state.messages.flatMap(message => message.sources || []);
             const [message, source] = value.split(':').map(Number);
             const selected = state.messages[message]?.sources?.[source] || sources.at(-1);
             const link = v.safeURL(selected?.url);
-            showDialog('Sources', selected ? `<div class="card stack"><h3>${v.escape(selected.title || 'Source')}</h3><p>${v.escape(selected.excerpt || selected.snippet || selected.quote || selected.content || '')}</p>${link ? `<a href="${v.escape(link)}" target="_blank" rel="noopener">Open source</a>` : ''}</div>` : '<p>No sources for this conversation yet.</p>');
-            state.evidence = '';
-          } else render();
+            const route = routeKey(state.route);
+            showDialog('Sources', selected ? `<div class="card stack"><h3>${v.escape(selected.title || 'Source')}</h3><p>${v.escape(selected.excerpt || selected.snippet || selected.quote || selected.content || '')}</p>${link ? `<a href="${v.escape(link)}" target="_blank" rel="noopener">Open source</a>` : ''}</div>` : '<p>No sources for this conversation yet.</p>', {
+              restoreFocus: () => { if (routeKey(state.route) === route) focusSourceTrigger(origin); },
+            });
+          } else if (name === 'evidence' && state.evidence) {
+            closeSourceInspector();
+          } else {
+            if (origin) sourceOrigin = origin;
+            state.evidence = name === 'source' ? value : 'latest';
+            state.sourceTab = 'Evidence';
+            render();
+            if (origin) canvas.querySelector('.inspector [data-action="evidence"]')?.focus();
+          }
           break;
+        }
         case 'chat-options': choices('Conversation options', ['Copy link', 'Archive conversation'], 'chat-action:', target); break;
         case 'chat-action':
           if (value === 'Copy link') { await navigator.clipboard.writeText(location.href); closeDialog(); showMessage('Link copied.'); }
@@ -1380,6 +1418,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
 
   function keyboard(event) {
     if (!host) return;
+    if (event.key === 'Escape' && !event.isComposing && state.evidence && !dialog.open) {
+      event.preventDefault();
+      closeSourceInspector();
+      return;
+    }
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === 'k') {
       event.preventDefault(); event.stopImmediatePropagation(); quickSwitcher(); return;
