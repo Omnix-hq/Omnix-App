@@ -46,7 +46,7 @@ The current search path requests up to 50 results and returns a flat list. Check
 
 ### W2 — Keep the caret in place when Search rerenders
 
-**Labels** `bug`, `accessibility`, `area: workspace`, `good first issue`, `difficulty: beginner-friendly`, `priority: P3`
+**Labels** `bug`, `area: workspace`, `good first issue`, `difficulty: beginner-friendly`, `priority: P3`
 
 The shared renderer rebuilds the workspace shell. Add a browser test that edits the middle of a search query while the sidebar refreshes. Preserve input focus and the selection across that render, including when the user has selected several characters. [Shared renderer](../src-tauri/src/desktop_ui.js#L235)
 
@@ -58,7 +58,7 @@ Local reads already handle storage errors, while the shared write helper can thr
 
 ### W4 — Restore keyboard focus when the source inspector closes
 
-**Labels** `enhancement`, `accessibility`, `area: workspace`, `difficulty: moderate`, `priority: P3`
+**Labels** `enhancement`, `area: workspace`, `difficulty: moderate`, `priority: P3`
 
 Keep the active citation understandable for keyboard and screen-reader users. Open a source from the transcript, navigate the evidence panel, close it with the keyboard, and verify focus returns to the citation. Handle a citation disappearing during a refresh. [Source inspector](../src-tauri/src/desktop_views.js#L101) · [Workspace UI](../src-tauri/src/desktop_ui.js)
 
