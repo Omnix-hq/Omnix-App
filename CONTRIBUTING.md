@@ -12,7 +12,7 @@ Help is welcome with documentation, accessibility, testing on different devices,
 
 Use the [repository's current labels](https://github.com/Omnix-hq/Omnix-App/labels) and their exact names when filing or drafting an issue:
 
-1. Choose exactly one kind for a standalone or child issue: `bug`, `enhancement`, `documentation`, or `accessibility`. A parent issue carries no kind label.
+1. Choose exactly one kind label for a standalone or child issue: `bug`, `enhancement`, `documentation`, or `accessibility`. A parent issue carries no kind label.
 2. Add `type: testing` when the work is verification. Use `type: tracking` only on a parent issue coordinating subissues.
 3. Add each `area:` label the change touches and a `platform:` label for every platform it must be checked on.
 4. Set `difficulty: beginner-friendly`, `difficulty: moderate`, or `difficulty: hard`, plus `priority: P1`, `priority: P2`, or `priority: P3`.
