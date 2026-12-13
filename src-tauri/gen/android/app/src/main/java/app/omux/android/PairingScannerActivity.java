@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -54,6 +55,8 @@ public final class PairingScannerActivity extends ComponentActivity {
     private TextView instruction;
     private Button flashlight;
     private Button photos;
+    private Button tryAgain;
+    private Button openSettings;
     private boolean torch;
     private boolean resumed;
     private boolean feedbackOpen;
@@ -61,8 +64,17 @@ public final class PairingScannerActivity extends ComponentActivity {
 
     private final androidx.activity.result.ActivityResultLauncher<String> cameraPermission =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-                if (granted) resumeCamera();
-                else instruction.setText("Camera access is off. Choose a QR code from Photos.");
+                if (granted) {
+                    applyGuidance(PairingScannerGuidance.forState(
+                            PairingScannerGuidance.PermissionState.GRANTED, true));
+                    resumeCamera();
+                } else {
+                    PairingScannerGuidance.PermissionState permissionState =
+                            shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+                                    ? PairingScannerGuidance.PermissionState.DENIED
+                                    : PairingScannerGuidance.PermissionState.PERMANENTLY_DENIED;
+                    applyGuidance(PairingScannerGuidance.forState(permissionState, true));
+                }
             });
     private final androidx.activity.result.ActivityResultLauncher<PickVisualMediaRequest> photoPicker =
             registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), this::readPhoto);
@@ -125,18 +137,23 @@ public final class PairingScannerActivity extends ComponentActivity {
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setPadding(dp(8), dp(8), dp(8), dp(4));
         footer.setBackground(panelBackground());
-        instruction = text("Point the camera at the QR code in Mobile Access on your Mac.", 14);
+        instruction = text(PairingScannerGuidance.INSTRUCTION_GRANTED, 14);
         instruction.setGravity(Gravity.CENTER);
         instruction.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         footer.addView(instruction, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
         flashlight = button("Flashlight", this::toggleFlashlight);
         flashlight.setVisibility(getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
                 ? View.VISIBLE : View.GONE);
         photos = button("Photos", () -> photoPicker.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build()));
+        tryAgain = button("Try again", () -> cameraPermission.launch(Manifest.permission.CAMERA));
+        openSettings = button("Open settings", this::openAppSettings);
         actions.addView(flashlight, new LinearLayout.LayoutParams(0, dp(48), 1));
         actions.addView(photos, new LinearLayout.LayoutParams(0, dp(48), 1));
+        actions.addView(tryAgain, new LinearLayout.LayoutParams(0, -2, 1));
+        actions.addView(openSettings, new LinearLayout.LayoutParams(0, -2, 1));
         actions.addView(button("Feedback", this::showFeedback), new LinearLayout.LayoutParams(0, dp(48), 1));
         footer.addView(actions);
         controls.addView(footer);
@@ -146,10 +163,16 @@ public final class PairingScannerActivity extends ComponentActivity {
             @Override public void previewStopped() { flashlight.setEnabled(false); frame.invalidate(); }
             @Override public void cameraClosed() {}
             @Override public void cameraError(Exception error) {
-                instruction.setText("The camera is unavailable. Choose a QR code from Photos.");
+                PairingScannerGuidance.PermissionState permissionState = hasCameraPermission()
+                        ? PairingScannerGuidance.PermissionState.GRANTED
+                        : shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+                                ? PairingScannerGuidance.PermissionState.DENIED
+                                : PairingScannerGuidance.PermissionState.PERMANENTLY_DENIED;
+                applyGuidance(PairingScannerGuidance.forState(permissionState, false));
             }
         });
         flashlight.setEnabled(false);
+        applyGuidance(PairingScannerGuidance.forState(PairingScannerGuidance.PermissionState.GRANTED, true));
         setContentView(root);
         if (state == null && !hasCameraPermission()) cameraPermission.launch(Manifest.permission.CAMERA);
     }
@@ -157,6 +180,11 @@ public final class PairingScannerActivity extends ComponentActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (hasCameraPermission()
+                && (tryAgain.getVisibility() == View.VISIBLE || openSettings.getVisibility() == View.VISIBLE)) {
+            applyGuidance(PairingScannerGuidance.forState(
+                    PairingScannerGuidance.PermissionState.GRANTED, true));
+        }
         resumeCamera();
     }
 
@@ -173,6 +201,22 @@ public final class PairingScannerActivity extends ComponentActivity {
 
     private boolean hasCameraPermission() {
         return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void applyGuidance(PairingScannerGuidance.Guidance guidance) {
+        instruction.setText(guidance.instruction());
+        tryAgain.setVisibility(guidance.tryAgain() ? View.VISIBLE : View.GONE);
+        openSettings.setVisibility(guidance.openSettings() ? View.VISIBLE : View.GONE);
+        photos.setVisibility(guidance.photos() ? View.VISIBLE : View.GONE);
+    }
+
+    private void openAppSettings() {
+        Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null));
+        try { startActivity(settings); }
+        catch (ActivityNotFoundException ignored) {
+            // Keep the visible guidance if the device has no app settings screen.
+        }
     }
 
     private void resumeCamera() {

@@ -69,6 +69,8 @@ On Android, the Agent inbox shows paired terminals that need attention. For netw
 
 To start the CLI from a terminal, install it on the Mac and choose **Options → Start Omnix CLI** on the phone. [Omnix CLI](https://github.com/Omnix-hq/Omnix-CLI)
 
+**Camera troubleshooting:** If camera access is denied on Android, the scanner offers **Photos** to scan a saved QR image and **Try again** to re-request permission, or **Open settings** once permission is permanently denied; tap **Close** to return to **Add device** and paste the pairing link instead. On iOS, a denied or unavailable camera prompts you to copy the pairing link from your Mac and paste it on **Add Device**, and **Cancel** returns to the link field (iOS does not distinguish denied from permanently denied camera access in the scanner).
+
 ## Build from source
 
 Install Node.js with npm, Rust **1.92 or later**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
