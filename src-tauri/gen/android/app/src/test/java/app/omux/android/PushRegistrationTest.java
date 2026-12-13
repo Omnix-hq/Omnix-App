@@ -2,14 +2,19 @@ package app.omux.android;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+
+import android.content.SharedPreferences;
 
 import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class PushRegistrationTest {
     private static final String ACCOUNT_A = "11111111-1111-1111-1111-111111111111";
@@ -36,6 +41,141 @@ public final class PushRegistrationTest {
     }
 
     private record Call(String action, String token, String owner) {}
+
+    // Mimics Android SharedPreferences type behaviour: a typed getter throws
+    // ClassCastException when the stored value has a different type, while
+    // getAll() returns the raw values.
+    private static final class FakeSharedPreferences implements SharedPreferences {
+        private final Map<String, Object> values = new HashMap<>();
+
+        @Override public Map<String, Object> getAll() {
+            return new HashMap<>(values);
+        }
+
+        @Override public String getString(String key, String defValue) {
+            Object value = values.get(key);
+            if (value == null) return defValue;
+            if (!(value instanceof String)) throw new ClassCastException(key + " is not a String");
+            return (String) value;
+        }
+
+        @SuppressWarnings("unchecked")
+        @Override public Set<String> getStringSet(String key, Set<String> defValue) {
+            Object value = values.get(key);
+            if (value == null) return defValue;
+            if (!(value instanceof Set)) throw new ClassCastException(key + " is not a Set");
+            return (Set<String>) value;
+        }
+
+        @Override public int getInt(String key, int defValue) {
+            Object value = values.get(key);
+            if (value == null) return defValue;
+            return (Integer) value;
+        }
+
+        @Override public long getLong(String key, long defValue) {
+            Object value = values.get(key);
+            if (value == null) return defValue;
+            return (Long) value;
+        }
+
+        @Override public float getFloat(String key, float defValue) {
+            Object value = values.get(key);
+            if (value == null) return defValue;
+            return (Float) value;
+        }
+
+        @Override public boolean getBoolean(String key, boolean defValue) {
+            Object value = values.get(key);
+            if (value == null) return defValue;
+            return (Boolean) value;
+        }
+
+        @Override public boolean contains(String key) {
+            return values.containsKey(key);
+        }
+
+        @Override public Editor edit() {
+            return new Editor();
+        }
+
+        @Override public void registerOnSharedPreferenceChangeListener(
+                OnSharedPreferenceChangeListener listener) {}
+
+        @Override public void unregisterOnSharedPreferenceChangeListener(
+                OnSharedPreferenceChangeListener listener) {}
+
+        private final class Editor implements SharedPreferences.Editor {
+            private final Map<String, Object> pending = new HashMap<>();
+            private final Set<String> removals = new HashSet<>();
+            private boolean cleared;
+
+            @Override public Editor putString(String key, String value) {
+                pending.put(key, value);
+                removals.remove(key);
+                return this;
+            }
+
+            @Override public Editor putStringSet(String key, Set<String> value) {
+                pending.put(key, value == null ? null : new HashSet<>(value));
+                removals.remove(key);
+                return this;
+            }
+
+            @Override public Editor putInt(String key, int value) {
+                pending.put(key, value);
+                removals.remove(key);
+                return this;
+            }
+
+            @Override public Editor putLong(String key, long value) {
+                pending.put(key, value);
+                removals.remove(key);
+                return this;
+            }
+
+            @Override public Editor putFloat(String key, float value) {
+                pending.put(key, value);
+                removals.remove(key);
+                return this;
+            }
+
+            @Override public Editor putBoolean(String key, boolean value) {
+                pending.put(key, value);
+                removals.remove(key);
+                return this;
+            }
+
+            @Override public Editor remove(String key) {
+                pending.remove(key);
+                removals.add(key);
+                return this;
+            }
+
+            @Override public Editor clear() {
+                cleared = true;
+                return this;
+            }
+
+            @Override public boolean commit() {
+                flush();
+                return true;
+            }
+
+            @Override public void apply() {
+                flush();
+            }
+
+            private void flush() {
+                if (cleared) values.clear();
+                values.keySet().removeAll(removals);
+                for (Map.Entry<String, Object> entry : pending.entrySet()) {
+                    if (entry.getValue() == null) values.remove(entry.getKey());
+                    else values.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+    }
 
     private static final class Harness {
         private final MemoryStorage storage = new MemoryStorage();
@@ -131,5 +271,44 @@ public final class PushRegistrationTest {
         assertTrue(harness.push.due(ACCOUNT_A));
         harness.push.register(ACCOUNT_A);
         assertFalse(harness.push.due(ACCOUNT_A));
+    }
+
+    @Test
+    public void upgradedInstallationReadsPutLongUpdatedThroughSharedPreferencesAdapter()
+            throws Exception {
+        FakeSharedPreferences preferences = new FakeSharedPreferences();
+        preferences.edit()
+                .putString("owner", ACCOUNT_A)
+                .putString("token", "synthetic-fcm-token-1")
+                .putLong("updated", 1_000_000_000L)
+                .apply();
+        // The pre-upgrade adapter read "updated" with getString(), which
+        // crashes on the legacy Long entry written by putLong().
+        assertThrows(ClassCastException.class, () -> preferences.getString("updated", null));
+
+        List<Call> calls = new ArrayList<>();
+        long[] now = {1_000_000_000L};
+        PushRegistration push = new PushRegistration(PushStorage.from(preferences),
+                () -> "synthetic-fcm-token-1",
+                new PushRegistration.Endpoint() {
+                    @Override public void register(String token, String owner) {
+                        calls.add(new Call("register", token, owner));
+                    }
+
+                    @Override public void unregister(String token, String owner) {
+                        calls.add(new Call("unregister", token, owner));
+                    }
+                }, () -> now[0]);
+
+        assertTrue(push.enabled(ACCOUNT_A));
+        assertFalse(push.due(ACCOUNT_A));
+        now[0] += PushRegistration.DAY + 1;
+        assertTrue(push.due(ACCOUNT_A));
+
+        push.register(ACCOUNT_A);
+        assertEquals(List.of(new Call("register", "synthetic-fcm-token-1", ACCOUNT_A)), calls);
+        // Re-registering migrates "updated" to the String form set() writes.
+        assertEquals(Long.toString(now[0]), preferences.getString("updated", null));
+        assertFalse(push.due(ACCOUNT_A));
     }
 }

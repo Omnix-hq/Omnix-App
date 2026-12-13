@@ -40,20 +40,7 @@ public final class OmuxPush extends FirebaseMessagingService {
     }
 
     static PushRegistration.Storage storage(Context context) {
-        SharedPreferences preferences = settings(context);
-        return new PushRegistration.Storage() {
-            @Override public Object get(String key) {
-                return preferences.getAll().get(key);
-            }
-
-            @Override public void set(String key, String value) {
-                preferences.edit().putString(key, value).apply();
-            }
-
-            @Override public void remove(String key) {
-                preferences.edit().remove(key).apply();
-            }
-        };
+        return PushStorage.from(settings(context));
     }
 
     static PushRegistration registration(Context context, OmnixAccount account, OmnixAccount.Session session) {
