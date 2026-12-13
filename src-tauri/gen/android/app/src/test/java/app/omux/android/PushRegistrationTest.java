@@ -194,6 +194,50 @@ public final class PushRegistrationTest {
         private final PushRegistration push = new PushRegistration(storage, () -> token, endpoint, () -> now);
     }
 
+    private static final class AndroidHarness {
+        private final FakeSharedPreferences preferences;
+        private final List<Call> calls = new ArrayList<>();
+        private final PushRegistration.Endpoint endpoint = new PushRegistration.Endpoint() {
+            @Override public void register(String token, String owner) {
+                calls.add(new Call("register", token, owner));
+            }
+
+            @Override public void unregister(String token, String owner) {
+                calls.add(new Call("unregister", token, owner));
+            }
+        };
+        private String token = "synthetic-fcm-token-1";
+        private long now = 1_000_000_000L;
+        private final PushRegistration push;
+
+        AndroidHarness() {
+            this.preferences = new FakeSharedPreferences();
+            this.push = new PushRegistration(PushStorage.from(preferences), () -> token, endpoint, () -> now);
+        }
+
+        void registerAccount(String account) {
+            push.register(account);
+        }
+
+        void setToken(String newToken) {
+            token = newToken;
+            push.onNewToken(token);
+        }
+
+        void signOut() {
+            String token = push.disable();
+            push.unregister(token, ACCOUNT_A);
+        }
+
+        boolean isEnabled(String account) {
+            return push.enabled(account);
+        }
+
+        boolean isDue(String account) {
+            return push.due(account);
+        }
+    }
+
     @Test
     public void changedTokenRegistersTheOptedInAccountOnTheNextResume() throws Exception {
         Harness harness = new Harness();
@@ -310,5 +354,48 @@ public final class PushRegistrationTest {
         // Re-registering migrates "updated" to the String form set() writes.
         assertEquals(Long.toString(now[0]), preferences.getString("updated", null));
         assertFalse(push.due(ACCOUNT_A));
+    }
+
+    @Test
+    public void changedTokenRegistersTheOptedInAccountOnTheNextResumeUsingProductionStorage() throws Exception {
+        AndroidHarness harness = new AndroidHarness();
+        assertFalse(harness.isEnabled(ACCOUNT_A));
+        harness.registerAccount(ACCOUNT_A);
+        assertEquals(List.of(new Call("register", "synthetic-fcm-token-1", ACCOUNT_A)), harness.calls);
+        assertTrue(harness.isEnabled(ACCOUNT_A));
+        assertFalse(harness.isDue(ACCOUNT_A));
+
+        harness.setToken("synthetic-fcm-token-2");
+        assertTrue(harness.isDue(ACCOUNT_A));
+        harness.registerAccount(ACCOUNT_A);
+        assertEquals(new Call("register", "synthetic-fcm-token-2", ACCOUNT_A), harness.calls.get(1));
+        assertTrue(harness.isEnabled(ACCOUNT_A));
+        assertFalse(harness.isDue(ACCOUNT_A));
+    }
+
+    @Test
+    public void signingOutUnregistersTheRefreshedTokenAndClearsTheAccountUsingProductionStorage() throws Exception {
+        AndroidHarness harness = new AndroidHarness();
+        harness.registerAccount(ACCOUNT_A);
+        harness.setToken("synthetic-fcm-token-2");
+        harness.push.onNewToken("synthetic-fcm-token-2");
+        harness.registerAccount(ACCOUNT_A);
+        harness.signOut();
+        assertEquals(new Call("unregister", "synthetic-fcm-token-2", ACCOUNT_A), harness.calls.get(2));
+        assertFalse(harness.isEnabled(ACCOUNT_A));
+        assertFalse(harness.isDue(ACCOUNT_A));
+    }
+
+    @Test
+    public void switchingAccountsStaysOptedOutUntilTheNextAccountRegistersUsingProductionStorage() throws Exception {
+        AndroidHarness harness = new AndroidHarness();
+        harness.registerAccount(ACCOUNT_A);
+        harness.signOut();
+        assertFalse(harness.isEnabled(ACCOUNT_B));
+        assertFalse(harness.isEnabled(ACCOUNT_A));
+        harness.registerAccount(ACCOUNT_B);
+        assertTrue(harness.isEnabled(ACCOUNT_B));
+        assertFalse(harness.isEnabled(ACCOUNT_A));
+        assertEquals(new Call("register", "synthetic-fcm-token-1", ACCOUNT_B), harness.calls.get(2));
     }
 }
