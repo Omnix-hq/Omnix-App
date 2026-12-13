@@ -76,7 +76,7 @@ Current sort comparisons leave ties in response order. Add a deterministic tie-b
 
 ### W7 — Verify the mobile composer with the keyboard open
 
-**Labels** `enhancement`, `accessibility`, `area: workspace`, `platform: Android`, `platform: iOS`, `help wanted`, `difficulty: moderate`, `priority: P2`
+**Labels** `enhancement`, `area: workspace`, `platform: Android`, `platform: iOS`, `help wanted`, `difficulty: moderate`, `priority: P2`
 
 The shared UI adjusts to WebView viewport changes. Test a long draft in portrait and landscape on Android and iOS. Verify that the field and Send stay reachable and that closing the keyboard restores the correct scroll position. Use the results to tighten the layout or add a platform regression test. [Viewport handling](../src-tauri/src/desktop_ui.js#L194) · [Mobile styles](../src-tauri/src/mobile_ui.css#L48)
 
