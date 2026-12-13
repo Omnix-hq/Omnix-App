@@ -649,8 +649,7 @@ public final class ControlActivity extends ComponentActivity {
             var session = accountSession;
             String token = OmuxPush.disable(this);
             network.execute(() -> {
-                if (token.isEmpty()) return;
-                try { account.pushRegistration(session, token, false); } catch (IOException | JSONException ignored) {}
+                try { OmuxPush.unregister(this, account, session, token); } catch (Exception ignored) {}
             });
             showTerminals();
         } else if (Build.VERSION.SDK_INT >= 33
@@ -665,8 +664,7 @@ public final class ControlActivity extends ComponentActivity {
         var session = accountSession;
         long now = System.currentTimeMillis();
         if (pushRenewed || pushUpdating || session == null || session.expiresAt() - now <= 60_000
-                || !OmuxPush.configured(this) || !OmuxPush.enabled(this, session.userID())
-                || now - OmuxPush.settings(this).getLong("updated", 0) <= 86_400_000) return;
+                || !OmuxPush.configured(this) || !OmuxPush.due(this, account, session)) return;
         pushRenewed = true;
         enablePush(true);
     }
@@ -1154,9 +1152,7 @@ public final class ControlActivity extends ComponentActivity {
         remembered = false;
         disconnect(null);
         network.execute(() -> {
-            if (!pushToken.isEmpty()) {
-                try { account.pushRegistration(session, pushToken, false); } catch (IOException | JSONException ignored) {}
-            }
+            try { OmuxPush.unregister(this, account, session, pushToken); } catch (Exception ignored) {}
             try { account.revoke(session); } catch (IOException ignored) {}
         });
     }

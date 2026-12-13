@@ -39,21 +39,55 @@ public final class OmuxPush extends FirebaseMessagingService {
                 && !context.getString(R.string.google_api_key).isEmpty();
     }
 
+    static PushRegistration.Storage storage(Context context) {
+        SharedPreferences preferences = settings(context);
+        return new PushRegistration.Storage() {
+            @Override public String get(String key) {
+                return preferences.getString(key, null);
+            }
+
+            @Override public void set(String key, String value) {
+                preferences.edit().putString(key, value).apply();
+            }
+
+            @Override public void remove(String key) {
+                preferences.edit().remove(key).apply();
+            }
+        };
+    }
+
+    static PushRegistration registration(Context context, OmnixAccount account, OmnixAccount.Session session) {
+        return new PushRegistration(storage(context),
+                () -> Tasks.await(FirebaseMessaging.getInstance().getToken(), 12, TimeUnit.SECONDS),
+                new PushRegistration.Endpoint() {
+                    @Override public void register(String token, String owner) throws Exception {
+                        account.pushRegistration(session, token, true);
+                    }
+
+                    @Override public void unregister(String token, String owner) throws Exception {
+                        account.pushRegistration(session, token, false);
+                    }
+                }, System::currentTimeMillis);
+    }
+
     static boolean enabled(Context context, String owner) {
-        return !owner.isEmpty() && owner.equalsIgnoreCase(settings(context).getString(OWNER, ""));
+        return new PushRegistration(storage(context)).enabled(owner);
+    }
+
+    static boolean due(Context context, OmnixAccount account, OmnixAccount.Session session) {
+        return registration(context, account, session).due(session.userID());
     }
 
     static void register(Context context, OmnixAccount account, OmnixAccount.Session session) throws Exception {
-        String token = Tasks.await(FirebaseMessaging.getInstance().getToken(), 12, TimeUnit.SECONDS);
-        account.pushRegistration(session, token, true);
-        settings(context).edit().putString(OWNER, session.userID()).putString("token", token)
-                .putLong("updated", System.currentTimeMillis()).apply();
+        registration(context, account, session).register(session.userID());
+    }
+
+    static void unregister(Context context, OmnixAccount account, OmnixAccount.Session session, String token) throws Exception {
+        registration(context, account, session).unregister(token, session.userID());
     }
 
     static String disable(Context context) {
-        SharedPreferences state = settings(context);
-        String token = state.getString("token", "");
-        state.edit().clear().apply();
+        String token = new PushRegistration(storage(context)).disable();
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         for (var notification : manager.getActiveNotifications()) {
             if (CHANNEL.equals(notification.getNotification().getChannelId())) {
@@ -65,9 +99,7 @@ public final class OmuxPush extends FirebaseMessagingService {
 
     @Override public void onNewToken(String token) {
         // Refresh the account-scoped registration when Control next becomes active.
-        if (!token.equals(settings(this).getString("token", ""))) {
-            settings(this).edit().remove("updated").apply();
-        }
+        new PushRegistration(storage(this)).onNewToken(token);
     }
 
     @Override public void onMessageReceived(RemoteMessage message) {
