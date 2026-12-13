@@ -1177,6 +1177,10 @@ html[data-on-compact="true"] :is([data-on-history], .on-recent) :is(a, button) {
 .on-task-lane p, .on-task-card time { font-size: .8rem; color: var(--on-muted); }
 .on-task-card { display: grid; gap: 4px; padding: 10px; margin-bottom: 6px; background: var(--on-paper); border: 1px solid var(--on-line); border-radius: 8px; }
 
+@media (min-width: 821px) {
+  .on-task-field-label { display: none; }
+}
+
 @media (max-width: 820px) {
   .on-task-headings { display: none; }
   .on-task-columns { grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 4px 12px; min-height: 72px; }

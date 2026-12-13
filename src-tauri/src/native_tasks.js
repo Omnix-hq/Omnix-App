@@ -59,7 +59,7 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
   function field(tag, className, label, value) {
     const cell = element(tag, className);
     cell.setAttribute('role', 'cell');
-    cell.append(element('span', 'on-visually-hidden', label + ': '), element('span', '', value));
+    cell.append(element('span', 'on-visually-hidden on-task-field-label', label + ': '), element('span', '', value));
     return cell;
   }
 
@@ -126,7 +126,7 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
       row.setAttribute('role', 'row');
       const name = element('span', 'on-task-name');
       name.setAttribute('role', 'cell');
-      name.append(element('span', 'on-visually-hidden', 'Task: '), taskName(task));
+      name.append(element('span', 'on-visually-hidden on-task-field-label', 'Task: '), taskName(task));
       row.append(name,
         field('span', 'on-task-status', 'Status', names[task.status] || task.status),
         field('span', 'on-task-owner', desktop ? 'Assignee' : 'Owner',
