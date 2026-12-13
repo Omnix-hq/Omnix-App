@@ -320,7 +320,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (state.path === '/workspace') return v.workspaces(state);
     if (state.path === '/settings') return settingsPage();
     if (phone && state.path === '/more') return v.more();
-    if (!state.workspace) return pageState('FolderOpen', 'Set up a workspace', 'Create a workspace for your team or join one you’ve been invited to.', v.tools(v.button('Create workspace', 'create-workspace', 'Plus', 'primary'), v.button('Join a workspace', 'invitations')));
+    if (!state.workspace) return pageState('FolderOpen', 'Set up a workspace', 'Create a workspace for your team, or check for invitations sent to the email address you signed in with.', v.tools(v.button('Create workspace', 'create-workspace', 'Plus', 'primary'), v.button('Join a workspace', 'invitations')));
     if (dataError) return pageState('CircleAlert', 'Couldn’t open ' + v.labels[state.path], dataError, v.button('Try again', 'reload-page', 'RefreshCw', 'primary'));
     if (loading && !['/dashboard', '/search', '/settings', '/more'].includes(state.path) && !(phone && state.path === '/chat' && !state.thread)) return pageState('LoaderCircle', 'Loading ' + v.labels[state.path].toLowerCase() + '…', '');
     if (state.path === '/dashboard') return v.home(state);
@@ -898,9 +898,28 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     });
   }
 
-  async function invitationList() {
-    const items = data.array(await request('/workspace-invites')).filter(item => item.status === 'pending');
-    showDialog('Join a workspace', items.length ? `<div class="menu-list">${items.map(item => v.button(item.workspace_name || 'Workspace', 'invitation:' + (item.invite_id || item.id), 'Folder', 'plain')).join('')}</div>` : '<p>No pending invitations.</p>');
+  async function invitationList(retry = false) {
+    if (!retry) showDialog('Join a workspace', '<div id="workspace-invitations" tabindex="-1" aria-live="polite"></div>');
+    const content = root.getElementById('workspace-invitations');
+    const user = state.user;
+    const isCurrent = () => dialog.open && content.isConnected && api.context()?.user === user;
+    content.innerHTML = '<p>Checking for invitations…</p>';
+    if (retry) content.focus();
+
+    try {
+      const items = data.array(await request('/workspace-invites')).filter(item => item.status === 'pending');
+      if (!isCurrent()) return;
+      const back = v.button('Back to workspace setup', 'close', '', 'plain');
+      content.innerHTML = items.length
+        ? `<div class="menu-list">${items.map(item => v.button(item.workspace_name || 'Workspace', 'invitation:' + (item.invite_id || item.id), 'Folder', 'plain')).join('')}</div>`
+        : `<div class="stack"><p><strong>No pending invitations</strong></p><p>Ask a workspace admin to invite the email address you signed in with, then check here again.</p></div><div class="dialog-actions">${back}</div>`;
+    } catch (error) {
+      if (!isCurrent()) return;
+      const message = error?.status === 401 ? errorMessage(error) : 'Check your connection and try again.';
+      const tryAgain = v.button('Try again', 'invitations-retry', 'RefreshCw', 'primary');
+      content.innerHTML = `<div class="notice error"><strong>Couldn’t load invitations</strong><p>${v.escape(message)}</p></div><div class="dialog-actions">${tryAgain}</div>`;
+    }
+    if (root.activeElement === content) content.querySelector('button')?.focus();
   }
 
   async function upload(file, conversation, signal) {
@@ -1267,6 +1286,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           break;
         }
         case 'invitations': await invitationList(); break;
+        case 'invitations-retry': await invitationList(true); break;
         case 'invitation': await acceptInvite(value); break;
         case 'download': await download(value); break;
         case 'external': { const url = v.safeURL(value); if (url) window.open(url, '_blank', 'noopener'); break; }
