@@ -31,6 +31,18 @@ Find the installer under `src-tauri/target/x86_64-pc-windows-msvc/release/bundle
 
 After a build, verify installation and launch as a standard user on a clean Windows x64 VM. See the [release verification checklist](releasing.md#verify-a-candidate).
 
+### Windows troubleshooting
+
+The Windows preview installs through the per-user NSIS installer, for example `omnix-windows-x64-setup.exe` from the [Omnix release page](https://github.com/Omnix-hq/Omnix-App/releases). Setup and hosted workspace access are separate: an installer that cannot acquire WebView2 is a setup problem, and an installed app that cannot load the hosted workspace is a workspace access problem.
+
+| Situation | Next step |
+| --- | --- |
+| WebView2 runtime present | Launch the installed app from the Omnix Start menu shortcut and sign in to open the hosted workspace. |
+| Runtime missing and Internet available | Keep Internet access available. The WebView2 bootstrapper can download the Evergreen runtime while the installer runs; rerun the installer if the runtime is still missing. See [Microsoft's WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). |
+| Runtime missing and no Internet | The bootstrapper cannot download the runtime. Install the official Evergreen standalone runtime on the offline machine, or restore Internet access and rerun the installer so the bootstrapper can download the Evergreen runtime. See [Microsoft's WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment) for the standalone installer workflow. |
+
+Hosted workspace access is separate from setup. Even with the runtime present, the installed app needs the hosted Omnix service, which shows connection help when it cannot be reached. The preview is unsigned: verify the downloaded installer checksum and expect possible Microsoft Defender SmartScreen warnings.
+
 ## Android
 
 Use Android Studio or the Android command-line tools, a supported JDK, and the Android SDK and NDK. Install the SDK platform declared by `compileSdk` in the [Gradle configuration](../src-tauri/gen/android/app/build.gradle.kts). The app runs on Android 8.0 (API 26) and later. Set `ANDROID_HOME` and `NDK_HOME` as described in the [Android prerequisites](https://v2.tauri.app/start/prerequisites/#android).
