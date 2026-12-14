@@ -62,7 +62,7 @@ class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) 
                         val current = workspace.get()
                         if (current == null || current.isFinishing || current.isDestroyed) refresh.accept(null)
                         else current.currentControlIdentity(script) { refresh.accept(it) }
-                    }, { workspace.get()?.prepareModeReveal() })
+                    })
                     invoke.resolve()
                 }
             }

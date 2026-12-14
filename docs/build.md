@@ -115,10 +115,23 @@ npm run tauri -- android build --apk --target aarch64
 
 Verify the signed APK with `apksigner verify --print-certs` and attach it to the release as `omnix-android.apk`. Publish compatible APKs only. Debug installs have a different app ID and can update from `omnix-android-debug.apk` when the new APK is signed with their original debug key. Users moving to the production app need an initial install of that app.
 
-Omnix checks when brought to the foreground. A blue dot beside the profile button and a row in Inbox indicate a new version. **More → App updates** has manual checking, download progress, and **Automatically download updates**, which is off by default. If enabled, Android also checks approximately every four hours when it has a connection and can schedule the task. Android WorkManager schedules the download. Omnix shows progress in the app and in a system notification when notifications are allowed. Omnix checks byte limits, the GitHub SHA-256 digest, package ID, signer, and version code before making the APK available to Android’s installer. Users confirm installation through Android. [Android background scheduling](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
+Omnix checks when brought to the foreground. The menu and Inbox indicate when a new version is available. **Menu → Workspace tools → App updates** has manual checking, download progress, and **Automatically download updates**, which is off by default. If enabled, Android also checks approximately every four hours when it has a connection and can schedule the task. Android WorkManager schedules the download. Omnix shows progress in the app and in a system notification when notifications are allowed. Omnix checks byte limits, the GitHub SHA-256 digest, package ID, signer, and version code before making the APK available to Android’s installer. Users confirm installation through Android. [Android background scheduling](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
 
 ### iPhone and desktop updates
 
-For iPhone, first make the build available through the App Store or TestFlight. Attach `omnix-ios-store.txt` containing the HTTPS App Store product URL or TestFlight invitation URL to the matching GitHub release. Omnix shows the blue dot and opens that Apple page when tapped. **More → App updates** includes instructions for enabling automatic downloads through the relevant Apple service. [Apple App Store update settings](https://support.apple.com/en-us/102629) · [TestFlight](https://developer.apple.com/testflight/)
+For iPhone, first make the build available through the App Store or TestFlight. Attach `omnix-ios-store.txt` containing the HTTPS App Store product URL or TestFlight invitation URL to the matching GitHub release. Omnix shows the update in the menu and links to the Apple page. **Menu → Workspace tools → App updates** includes instructions for enabling automatic downloads through the relevant Apple service. [Apple App Store update settings](https://support.apple.com/en-us/102629) · [TestFlight](https://developer.apple.com/testflight/)
 
 Desktop users see one popup per detected version. The notice stays in Inbox and the left-side **Update** button opens the release details until they install that version or later.
+
+## Optional built-in networking
+
+Use Go 1.27.5 and set `ANDROID_NDK_HOME` to your NDK root. From the Omux checkout containing `NetworkHelper`, run the following before building either Android app from the same shell.
+
+```sh
+export OMUX_NETWORK_LIBS="$(mktemp -d)"
+./scripts/build-android-network.sh
+```
+
+Build for ARM64 with the normal Gradle commands. The helper must be packaged as `lib/arm64-v8a/libomuxnet.so` and extracted at install time. Leave `OMUX_NETWORK_LIBS` unset for the standard build. Use a fresh directory for each build and only package libraries compiled from trusted source. The app offers the built-in connection when the packaged executable is available.
+
+For v0.2.0 and later use the production row in docs/releasing.md. Debug APKs are for development only. The signing identity is pinned in scripts/android-release.sha256. Keep the JKS and passwords outside the checkout, with a separate encrypted offline backup. Run scripts/verify_release_apk.sh on the release APK with the package ID, version, increasing version code and pinned digest. Test production Firebase, email code delivery, USB tethering policy and an upgrade on real hardware before distribution. A GitHub install requires the same app ID and signing certificate for future updates. If adopting Play App Signing later, plan signing key continuity first.

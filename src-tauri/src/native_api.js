@@ -22,7 +22,7 @@ function nativeApi() {
           display_name: profileText(metadata.full_name) || profileText(metadata.name),
           username: profileText(metadata.username),
           email: profileText(value.user.email),
-          avatar_url: profileText(metadata.avatar_url),
+          avatar_url: profileText(metadata.avatar_url) || profileText(metadata.picture) || profileText(value.user.photoURL),
         },
       };
     } catch {

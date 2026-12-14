@@ -202,7 +202,9 @@ final class MobileConnection {
         let attempt = generation
         sending = true
         defer { if generation == attempt { sending = false } }
-        return try await client.upload(file, named: name, to: id, folder: folder, conflict: conflict) { bytes in
+        let bytes = terminals.first { $0.id == id }?.uploadLimitBytes ?? 0
+        return try await client.upload(file, named: name, to: id, folder: folder, conflict: conflict,
+                                       limitMB: bytes >= 64 * 1024 * 1024 ? 64 : 16) { bytes in
             if self.generation == attempt { progress(bytes) }
         }
     }
@@ -210,6 +212,13 @@ final class MobileConnection {
     func markNotificationRead(_ id: UUID) {
         guard let index = notifications.firstIndex(where: { $0.id == id }), !notifications[index].read else { return }
         notifications[index].read = true
+        saveNotifications()
+    }
+
+    func markAllNotificationsRead() {
+        for index in notifications.indices {
+            notifications[index].read = true
+        }
         saveNotifications()
     }
 
@@ -264,7 +273,16 @@ final class MobileConnection {
     }
 
     private func refresh(on attempt: UUID) async throws {
-        let sessions = try await client.sessions()
+        var sessions = try await client.sessions()
+        var ordinals: [UUID: Int] = [:]
+        for index in sessions.indices {
+            let item = sessions[index]
+            let folder = (item.directory as NSString).lastPathComponent
+            let name = item.workspaceName ?? (folder.isEmpty ? "Workspace" : folder)
+            ordinals[item.workspaceID, default: 0] += 1
+            let number = ordinals[item.workspaceID] ?? 1
+            sessions[index].title = number == 1 ? name : "\(name) · \(number)"
+        }
         guard generation == attempt else { return }
         terminals = sessions
         captureNotifications(sessions)

@@ -37,7 +37,10 @@ import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.ReaderException;
 import com.google.zxing.client.android.Intents;
 import com.google.zxing.common.HybridBinarizer;
-import com.google.zxing.qrcode.QRCodeReader;
+import com.google.zxing.multi.qrcode.QRCodeMultiReader;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.LuminanceSource;
+import com.google.zxing.common.GlobalHistogramBinarizer;
 import com.journeyapps.barcodescanner.CameraPreview;
 import com.journeyapps.barcodescanner.DecoratedBarcodeView;
 import com.journeyapps.barcodescanner.DefaultDecoderFactory;
@@ -69,6 +72,10 @@ public final class PairingScannerActivity extends ComponentActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(false);
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(false);
@@ -78,24 +85,29 @@ public final class PairingScannerActivity extends ComponentActivity {
         scanner = new DecoratedBarcodeView(this);
         scanner.getViewFinder().setVisibility(View.GONE);
         scanner.getStatusView().setVisibility(View.GONE);
-        scanner.setDecoderFactory(new DefaultDecoderFactory(List.of(BarcodeFormat.QR_CODE)));
+        scanner.setDecoderFactory(new DefaultDecoderFactory(List.of(BarcodeFormat.QR_CODE), null, null, 2));
         scanner.decodeContinuous(result -> {
             if (!readingPhoto) finishWithCode(result.getText());
         });
         root.addView(scanner, new FrameLayout.LayoutParams(-1, -1));
         View frame = new View(this) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.Path cutout = new android.graphics.Path();
+            private final RectF square = new RectF();
             @Override protected void onDraw(Canvas canvas) {
                 Rect bounds = scanner.getBarcodeView().getFramingRect();
                 if (bounds == null || !scanner.getBarcodeView().isPreviewActive()) return;
                 canvas.save();
-                canvas.clipOutRect(bounds);
-                canvas.drawColor(0x66081522);
+                square.set(bounds);
+                cutout.reset();
+                cutout.addRoundRect(square, dp(20), dp(20), android.graphics.Path.Direction.CW);
+                canvas.clipOutPath(cutout);
+                canvas.drawColor(0x99000000);
                 canvas.restore();
-                paint.setColor(0xffe0ebf8);
+                paint.setColor(Color.WHITE);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp(2));
-                canvas.drawRoundRect(new RectF(bounds), dp(16), dp(16), paint);
+                canvas.drawPath(cutout, paint);
             }
         };
         frame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -112,20 +124,22 @@ public final class PairingScannerActivity extends ComponentActivity {
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(button("Close", this::finish));
-        TextView title = text("Scan pairing code", 20);
+        header.addView(button("Close", this::finish), new LinearLayout.LayoutParams(dp(78), -2));
+        TextView title = text("Pair a Mac", 17);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         title.setGravity(Gravity.CENTER);
         header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
+        header.addView(new View(this), new LinearLayout.LayoutParams(dp(78), 1));
         header.setBackground(panelBackground());
         controls.addView(header, new LinearLayout.LayoutParams(-1, -2));
         controls.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
-        footer.setPadding(dp(8), dp(8), dp(8), dp(4));
+        footer.setPadding(dp(16), dp(18), dp(16), dp(10));
         footer.setBackground(panelBackground());
-        instruction = text("Point the camera at the QR code in Mobile Access on your Mac.", 14);
+        instruction = text("Center the QR code from Omux → Mobile Access in the frame.", 16);
         instruction.setGravity(Gravity.CENTER);
         instruction.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         footer.addView(instruction, new LinearLayout.LayoutParams(-1, -2));
@@ -136,7 +150,15 @@ public final class PairingScannerActivity extends ComponentActivity {
         photos = button("Photos", () -> photoPicker.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build()));
         actions.addView(flashlight, new LinearLayout.LayoutParams(0, dp(48), 1));
-        actions.addView(photos, new LinearLayout.LayoutParams(0, dp(48), 1));
+        photos.setText("Choose a QR photo");
+        photos.setTextColor(0xff1c1c1e);
+        GradientDrawable primary = new GradientDrawable();
+        primary.setColor(Color.WHITE);
+        primary.setCornerRadius(dp(24));
+        photos.setBackground(primary);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.topMargin = dp(16);
+        footer.addView(photos, size);
         actions.addView(button("Feedback", this::showFeedback), new LinearLayout.LayoutParams(0, dp(48), 1));
         footer.addView(actions);
         controls.addView(footer);
@@ -199,6 +221,11 @@ public final class PairingScannerActivity extends ComponentActivity {
 
     private void finishWithCode(String code) {
         if (isFinishing() || feedbackOpen) return;
+        if (!validCode(code)) {
+            instruction.setText("Use a pairing QR from Mobile Access on your Mac.");
+            resumeCamera();
+            return;
+        }
         setResult(RESULT_OK, new Intent(Intents.Scan.ACTION).putExtra(Intents.Scan.RESULT, code));
         finish();
     }
@@ -229,6 +256,11 @@ public final class PairingScannerActivity extends ComponentActivity {
         });
     }
 
+    private static boolean validCode(String code) {
+        try { Pairing.parse(code.trim()); return true; }
+        catch (IllegalArgumentException invalid) { return false; }
+    }
+
     private String decodePhoto(Uri image) throws IOException, ReaderException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
@@ -237,7 +269,8 @@ public final class PairingScannerActivity extends ComponentActivity {
         }
         if (options.outWidth < 1 || options.outHeight < 1) throw new IOException("Image could not be read");
         options.inSampleSize = 1;
-        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2048) options.inSampleSize *= 2;
+        while ((long)(options.outWidth / options.inSampleSize) * (options.outHeight / options.inSampleSize) > 5_000_000
+                || Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 8192) options.inSampleSize *= 2;
         options.inJustDecodeBounds = false;
         Bitmap bitmap;
         try (InputStream source = getContentResolver().openInputStream(image)) {
@@ -250,15 +283,37 @@ public final class PairingScannerActivity extends ComponentActivity {
             int height = bitmap.getHeight();
             int[] pixels = new int[width * height];
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+            if (bitmap.hasAlpha()) {
+                for (int i = 0; i < pixels.length; i++) if (Color.alpha(pixels[i]) < 128) pixels[i] = Color.WHITE;
+            }
             luminance = new RGBLuminanceSource(width, height, pixels);
         } finally {
             bitmap.recycle();
         }
-        try {
-            return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance))).getText();
-        } catch (ReaderException ignored) {
-            return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance.invert()))).getText();
+        return decodePairingCode(luminance);
+    }
+
+    static String decodePairingCode(RGBLuminanceSource luminance) {
+        var hints = java.util.Collections.singletonMap(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        int side = Math.min(luminance.getWidth(), luminance.getHeight());
+        var center = luminance.crop((luminance.getWidth() - side) / 2, (luminance.getHeight() - side) / 2, side, side);
+        String unrelated = null;
+        for (LuminanceSource area : java.util.Arrays.asList(luminance, center)) {
+            for (LuminanceSource source : java.util.Arrays.asList(area, area.invert())) {
+                for (var threshold : List.of(new HybridBinarizer(source), new GlobalHistogramBinarizer(source))) {
+                    try {
+                        var results = new QRCodeMultiReader().decodeMultiple(new BinaryBitmap(threshold), hints);
+                        for (var result : results) {
+                            if (validCode(result.getText())) return result.getText().trim();
+                            unrelated = result.getText();
+                        }
+                    } catch (ReaderException missed) {
+                        // Try the other contrast, crop and threshold combinations.
+                    }
+                }
+            }
         }
+        return unrelated;
     }
 
     private void showFeedback() {
@@ -313,7 +368,7 @@ public final class PairingScannerActivity extends ComponentActivity {
 
     private GradientDrawable panelBackground() {
         GradientDrawable background = new GradientDrawable();
-        background.setColor(0xf019293a);
+        background.setColor(0xf21c1c1e);
         background.setCornerRadius(dp(16));
         return background;
     }

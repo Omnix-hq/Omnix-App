@@ -3,6 +3,7 @@ import SwiftUI
 #if os(iOS)
 import CoreTransferable
 import PhotosUI
+import Vision
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import UniformTypeIdentifiers
@@ -144,41 +145,93 @@ private struct MobileNotificationsView: View {
     @ViewState private var notice: String?
     @ViewState private var showsNotice = false
 
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(connection.notifications) { event in
-                    Button {
-                        connection.markNotificationRead(event.id)
-                        open(event)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(event.title.isEmpty ? "Mac terminal" : event.title,
-                                  systemImage: event.read ? "bell" : "bell.badge")
-                                .font(.headline)
-                            Text(event.detail)
-                            Text(event.date, style: .relative)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewState private var unreadOnly = false
+
+    private var unreadCount: Int { connection.notifications.filter { !$0.read }.count }
+
+    private func group(_ event: MobileTerminalNotification) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(event.date) { return "Today" }
+        if calendar.isDateInYesterday(event.date) { return "Yesterday" }
+        return "Earlier"
+    }
+
+    private func row(_ event: MobileTerminalNotification) -> some View {
+        Button {
+            connection.markNotificationRead(event.id)
+            open(event)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    if !event.read {
+                        Circle().fill(Color.accentColor).frame(width: 8, height: 8)
                     }
-                    .swipeActions {
-                        Button("Delete", role: .destructive) { connection.deleteNotifications(event.id) }
-                        if !event.read { Button("Mark as read") { connection.markNotificationRead(event.id) } }
-                    }
+                    Text(event.title.isEmpty ? "Mac terminal" : event.title)
+                        .fontWeight(event.read ? .regular : .semibold)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    Text(event.date, style: Calendar.current.isDateInToday(event.date) ? .time : .date)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                Text(event.detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-            .overlay {
-                if connection.notifications.isEmpty {
-                    ContentUnavailableView("No Omux Notifications", systemImage: "bell")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(event.read ? "Read" : "Unread")
+        .swipeActions {
+            Button("Delete", role: .destructive) { connection.deleteNotifications(event.id) }
+            if !event.read { Button("Mark as read") { connection.markNotificationRead(event.id) } }
+        }
+    }
+
+    var body: some View {
+        let entries = connection.notifications.filter { !unreadOnly || !$0.read }.sorted { $0.date > $1.date }
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Show notifications", selection: $unreadOnly) {
+                    Text("All (\(connection.notifications.count))").tag(false)
+                    Text("Unread (\(unreadCount))").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding()
+                if entries.isEmpty {
+                    ContentUnavailableView(unreadOnly ? "You’re caught up" : "No notifications yet",
+                        systemImage: "bell",
+                        description: Text(unreadOnly ? "Switch to All to see earlier updates." : "Updates from your Mac will appear here."))
+                } else {
+                    List {
+                        ForEach(["Today", "Yesterday", "Earlier"], id: \.self) { section in
+                            let items = entries.filter { group($0) == section }
+                            if !items.isEmpty {
+                                Section(section) {
+                                    ForEach(items) { event in row(event) }
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
                 }
             }
             .navigationTitle("Notifications")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Clear all") { clearsHistory = true }.disabled(connection.notifications.isEmpty)
+                    Menu {
+                        Button("Mark all as read") { connection.markAllNotificationsRead() }
+                            .disabled(unreadCount == 0)
+                        Button("Clear all", role: .destructive) { clearsHistory = true }
+                            .disabled(connection.notifications.isEmpty)
+                    } label: {
+                        Label("Notification options", systemImage: "ellipsis.circle")
+                    }
+                    .disabled(connection.notifications.isEmpty)
                 }
             }
             .confirmationDialog("Clear all Omux notifications?", isPresented: $clearsHistory, titleVisibility: .visible) {
@@ -231,29 +284,16 @@ private struct MobileNotificationsView: View {
     }
 }
 
-private struct OmuxModeMenu: View {
+private struct ReturnToOmnix: View {
     let close: () -> Void
 
     var body: some View {
-        Menu {
-            Button("Omnix", action: close)
-            Button {} label: { Label("Omux", systemImage: "checkmark") }
-        } label: {
-            HStack(spacing: 5) {
-                Path { mark in
-                    mark.move(to: CGPoint(x: 3, y: 4))
-                    mark.addLine(to: CGPoint(x: 9, y: 8.5))
-                    mark.addLine(to: CGPoint(x: 3, y: 13))
-                    mark.move(to: CGPoint(x: 12, y: 13))
-                    mark.addLine(to: CGPoint(x: 19, y: 13))
-                }
-                .stroke(style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                .frame(width: 21, height: 17)
-                Text("Omux").fontWeight(.semibold)
-                Image(systemName: "chevron.down").font(.caption)
-            }
+        Button(action: close) {
+            Label("Omnix", systemImage: "chevron.backward")
+                .labelStyle(.titleAndIcon)
+                .frame(minHeight: 44)
         }
-        .accessibilityLabel("Switch app mode, Omux selected")
+        .accessibilityLabel("Return to Omnix")
     }
 }
 
@@ -295,85 +335,44 @@ private struct DevicesView: View {
 
     var body: some View {
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Devices").font(.title.weight(.semibold))
-                    Text("Connect to a Mac running Omux.").foregroundStyle(.secondary)
-                }
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-                .listRowBackground(Color.clear)
-                if account.isSignedIn {
-                    Label {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Signed in with Omnix").font(.headline)
-                            if let name = account.workspaceProfile?.name, !name.isEmpty {
-                                Text(name).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "checkmark.shield").foregroundStyle(controlAccent)
+            if connection.remembersMac && connection.state != .connecting {
+                Section {
+                    Button {
+                        connection.connect()
+                    } label: {
+                        Label("Reconnect to saved Mac", systemImage: "desktopcomputer")
                     }
                 }
             }
+            Section("Pair a Mac") {
+                PairingForm(connection: connection)
+                    .padding(.vertical, 8)
+            }
             Section("Your Macs") {
-                if !account.isSignedIn {
-                    Button {
-                        close()
-                    } label: {
-                        Label("Back to Omnix", systemImage: "person.crop.circle")
-                    }
-                    .disabled(connection.state == .connecting)
-                    Text("Signing in shows available Macs. Add Device to pair with one.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
                 if account.checking {
                     ProgressView("Checking for Macs…")
                 }
-                if account.needsAuthorization {
-                    Button("Back to Omnix", action: close)
+                if account.needsAuthorization || !account.isSignedIn {
+                    Button("Sign in with Omnix to find Macs", action: close)
                 }
                 ForEach(account.devices) { device in
-                    NavigationLink {
-                        AddDeviceView(connection: connection)
-                    } label: {
-                        Label(device.name, systemImage: "desktopcomputer")
-                    }
+                    Label(device.name, systemImage: "desktopcomputer")
                 }
                 if account.isSignedIn && account.devices.isEmpty && !account.checking && account.error == nil {
                     Text("Enable Mobile Access on a Mac signed in to this account.")
                         .foregroundStyle(.secondary)
                 }
-                if connection.state == .connecting {
-                    ProgressView("Connecting to Mac…")
-                    Button("Cancel") { connection.disconnect() }
-                }
-                if let error = connection.connectionError ?? account.error {
+                if let error = account.error {
                     Text(error).foregroundStyle(.secondary)
                 }
             }
-            Section("Other Devices") {
-                if connection.remembersMac {
-                    Button {
-                        connection.connect()
-                    } label: {
-                        Label("Paired Mac", systemImage: "desktopcomputer")
-                    }
-                    .disabled(connection.state == .connecting)
-                }
-                NavigationLink {
-                    AddDeviceView(connection: connection)
-                } label: {
-                    Label("Add Device", systemImage: "plus.circle")
-                }
-                .disabled(connection.state == .connecting)
-            }
         }
+        .navigationTitle("Omux")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await account.refreshDevices() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                OmuxModeMenu(close: close)
+                ReturnToOmnix(close: close)
             }
             ToolbarItem(placement: .primaryAction) {
                 NavigationLink {
@@ -419,104 +418,127 @@ private struct MobileAccountView: View {
     }
 }
 
-private struct AddDeviceView: View {
+private struct PairingForm: View {
     @Bindable var connection: MobileConnection
     @ViewState private var showsScanner = false
     @ViewState private var scannerError: String?
+    #if os(iOS)
+    @ViewState private var pairingPhoto: PhotosPickerItem?
+    #endif
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Scan a QR code or paste a pairing link from Mobile Access on a Mac.")
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 20) {
+            Text("On your Mac, open Omux → Mobile Access and create a pairing invitation.")
+                .foregroundStyle(.secondary)
 
-                #if os(iOS)
-                Button {
-                    showsScanner = true
-                } label: {
-                    Label("Scan QR Code", systemImage: "qrcode.viewfinder")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(connection.state == .connecting)
-                .sheet(isPresented: $showsScanner) {
-                    NavigationStack {
-                        PairingScanner { result in
-                            showsScanner = false
-                            switch result {
-                            case .success(let link):
-                                scannerError = nil
-                                connection.pairingLink = link
-                                connection.connect()
-                            case .failure(let error):
-                                scannerError = error.localizedDescription
-                            }
-                        }
-                        .navigationTitle("Scan Pairing Code")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Cancel") { showsScanner = false }
-                            }
+            #if os(iOS)
+            Button {
+                showsScanner = true
+            } label: {
+                Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(connection.state == .connecting)
+            .sheet(isPresented: $showsScanner) {
+                NavigationStack {
+                    PairingScanner { result in
+                        showsScanner = false
+                        switch result {
+                        case .success(let link):
+                            scannerError = nil
+                            connection.pairingLink = link
+                            connection.connect()
+                        case .failure(let error):
+                            scannerError = error.localizedDescription
                         }
                     }
-                }
-                #endif
-
-                SecureField("Pairing link", text: $connection.pairingLink)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    #endif
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(connection.state == .connecting)
-                    .onChange(of: connection.pairingLink) { _, _ in scannerError = nil }
-                    .onSubmit { connection.connect() }
-
-                if let error = scannerError ?? connection.connectionError {
-                    Label(error, systemImage: "exclamationmark.circle")
-                        .font(.footnote)
-                        .accessibilityAddTraits(.updatesFrequently)
-                }
-
-                if connection.state == .connecting {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let code = connection.confirmationCode {
-                            Text("Enter this code in Mobile Access on your Mac.")
-                            Text(code)
-                                .font(.title.monospacedDigit().weight(.semibold))
-                                .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                        } else {
-                            ProgressView("Connecting to Mac…")
+                    .navigationTitle("Scan Pairing Code")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showsScanner = false }
                         }
-                        Button("Cancel") { connection.disconnect() }
-                            .frame(minHeight: 44)
-                    }
-                    .accessibilityElement(children: .contain)
-                } else {
-                    Button {
-                        scannerError = nil
-                        connection.connect()
-                    } label: {
-                        Text("Connect")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(connection.pairingLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if connection.remembersMac {
-                        Button("Forget Mac", role: .destructive) { connection.forgetMac() }
-                            .font(.footnote)
                     }
                 }
             }
-            .frame(maxWidth: 400)
-            .padding(24)
-            .frame(maxWidth: .infinity)
+            PhotosPicker(selection: $pairingPhoto, matching: .images) {
+                Label("Choose a QR photo", systemImage: "photo").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(connection.state == .connecting)
+            .task(id: pairingPhoto) {
+                guard let photo = pairingPhoto else { return }
+                let data = try? await photo.loadTransferable(type: Data.self)
+                let link = await Task.detached(priority: .userInitiated) { () -> String? in
+                    guard let data else { return nil }
+                    let scan = VNDetectBarcodesRequest()
+                    scan.symbologies = [.qr]
+                    try? VNImageRequestHandler(data: data, options: [:]).perform([scan])
+                    return scan.results?.compactMap { $0.payloadStringValue }.first { (try? SessionPairing(link: $0)) != nil }
+                }.value
+                guard !Task.isCancelled, connection.state != .connecting, !showsScanner else { return }
+                pairingPhoto = nil
+                guard let link else {
+                    scannerError = "Choose a clear photo of the QR code in Mobile Access."
+                    return
+                }
+                connection.pairingLink = link
+                connection.connect()
+            }
+            #endif
+
+            SecureField("Pairing link", text: $connection.pairingLink)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                #endif
+                .textFieldStyle(.roundedBorder)
+                .disabled(connection.state == .connecting)
+                .onChange(of: connection.pairingLink) { _, _ in scannerError = nil }
+                .onSubmit { connection.connect() }
+
+            if let error = scannerError ?? connection.connectionError {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+
+            if connection.state == .connecting {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let code = connection.confirmationCode {
+                        Text("Enter this code in Mobile Access on your Mac.")
+                        Text(code)
+                            .font(.title.monospacedDigit().weight(.semibold))
+                            .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                    } else {
+                        ProgressView("Connecting to Mac…")
+                    }
+                    Button("Cancel") { connection.disconnect() }
+                        .frame(minHeight: 44)
+                }
+                .accessibilityElement(children: .contain)
+            } else {
+                Button {
+                    scannerError = nil
+                    connection.connect()
+                } label: {
+                    Text("Connect")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(connection.pairingLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                if connection.remembersMac {
+                    Button("Forget Mac", role: .destructive) { connection.forgetMac() }
+                        .font(.footnote)
+                }
+            }
         }
-        .navigationTitle("Add Device")
+        .buttonStyle(.borderless)
     }
 }
 
@@ -533,6 +555,8 @@ private struct TerminalList: View {
         guard !search.isEmpty else { return terminals }
         return terminals.filter {
             $0.title.localizedCaseInsensitiveContains(search)
+            || $0.gitBranch?.localizedCaseInsensitiveContains(search) == true
+            || $0.workspacePath?.localizedCaseInsensitiveContains(search) == true
             || $0.directory.localizedCaseInsensitiveContains(search)
         }
     }
@@ -541,7 +565,7 @@ private struct TerminalList: View {
         guard terminal.isRunning else { return nil }
         switch terminal.activity {
         case "blocked": return "Needs input"
-        case "done": return "Finished"
+        case "done": return "Done"
         case "error": return "Failed"
         default: return nil
         }
@@ -573,7 +597,7 @@ private struct TerminalList: View {
         .searchable(text: $search, prompt: "Find a terminal")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                OmuxModeMenu(close: close)
+                ReturnToOmnix(close: close)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 NavigationLink {
@@ -596,16 +620,18 @@ private struct TerminalList: View {
                 Label(terminal.title.isEmpty ? "Terminal" : terminal.title, systemImage: "terminal")
                     .font(.headline)
                     .lineLimit(1)
-                Text(terminal.directory)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let status = terminal.isRunning ? inboxStatus(terminal) : "Exited" {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let branch = terminal.gitBranch {
+                    Label(branch, systemImage: "arrow.triangle.branch").font(.caption.monospaced())
                 }
+                if let root = terminal.workspacePath, root != terminal.directory {
+                    Text(root).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Text(terminal.directory).font(.caption.monospaced()).foregroundStyle(.secondary)
+                let status = inboxStatus(terminal) ?? (!terminal.isRunning ? "Exited" :
+                    (terminal.activity == "idle" ? "Idle" : "Running"))
+                Text(status).font(.caption.weight(.medium))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(.secondary.opacity(0.12), in: Capsule())
             }
             .padding(.vertical, 5)
         }
@@ -691,7 +717,10 @@ private struct TerminalDetail: View {
                                 }
                                 Button("Copy Output") { UIPasteboard.general.string = output }
                                 #endif
-                                Button("Jump to Latest") { proxy.scrollTo("latest", anchor: .bottomLeading) }
+                                Button("Jump to Latest") {
+                                    atLatestOutput = true
+                                    proxy.scrollTo("latest", anchor: .bottomLeading)
+                                }
                                 Button("Increase Text Size") { textSize = min(22, textSize + 1) }
                                 Button("Decrease Text Size") { textSize = max(11, textSize - 1) }
                                 Toggle("Follow New Output", isOn: $followOutput)
@@ -741,7 +770,7 @@ private struct TerminalDetail: View {
         }
         #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { OmuxModeMenu(close: switchMode) }
+            ToolbarItem(placement: .primaryAction) { ReturnToOmnix(close: switchMode) }
         }
         .alert("Start Omnix CLI", isPresented: $confirmsOmnixCli) {
             Button("Cancel", role: .cancel) {}
@@ -889,7 +918,7 @@ private struct PhoneWorkspaceUpload: View {
         var label: String {
             switch self {
             case .document(let url): url.lastPathComponent
-            case .photo(_, let index): "Photo \(index)"
+            case .photo(_, let index): "Media \(index)"
             }
         }
 
@@ -899,7 +928,7 @@ private struct PhoneWorkspaceUpload: View {
                 return (url, url.lastPathComponent, nil)
             case .photo(let item, _):
                 guard let photo = try await item.loadTransferable(type: UploadPhoto.self) else {
-                    throw RemoteSessionError.rejected("Your phone couldn’t open this photo.")
+                    throw RemoteSessionError.rejected("Your phone couldn’t open this photo or video.")
                 }
                 return (photo.url, photo.url.lastPathComponent, photo.url.deletingLastPathComponent())
             }
@@ -910,22 +939,25 @@ private struct PhoneWorkspaceUpload: View {
         let url: URL
 
         static var transferRepresentation: some TransferRepresentation {
-            FileRepresentation(importedContentType: .image) { received in
-                if let size = try received.file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                   size > 16 * 1024 * 1024 {
-                    throw RemoteSessionError.rejected("Choose a photo up to 16 MB.")
-                }
-                let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-                let destination = directory.appending(component: received.file.lastPathComponent)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                do {
-                    try FileManager.default.copyItem(at: received.file, to: destination)
-                } catch {
-                    try? FileManager.default.removeItem(at: directory)
-                    throw error
-                }
-                return Self(url: destination)
+            FileRepresentation(importedContentType: .image) { try copyMedia($0) }
+            FileRepresentation(importedContentType: .movie) { try copyMedia($0) }
+        }
+
+        private static func copyMedia(_ received: ReceivedTransferredFile) throws -> Self {
+            if let size = try received.file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size > 64 * 1024 * 1024 {
+                throw RemoteSessionError.rejected("Choose a photo or video up to 64 MB.")
             }
+            let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+            let destination = directory.appending(component: received.file.lastPathComponent)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            do {
+                try FileManager.default.copyItem(at: received.file, to: destination)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
+            return Self(url: destination)
         }
     }
 
@@ -956,8 +988,8 @@ private struct PhoneWorkspaceUpload: View {
                         .disabled(working || index > 0)
                 }
                 Section {
-                    PhotosPicker(selection: $photos, matching: .images) {
-                        Label("Choose Photos", systemImage: "photo")
+                    PhotosPicker(selection: $photos, matching: .any(of: [.images, .videos])) {
+                        Label("Photos and Videos", systemImage: "photo")
                     }
                     Button("Choose Files", systemImage: "folder") { documents = true }
                 }

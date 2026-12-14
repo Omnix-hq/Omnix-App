@@ -11,7 +11,6 @@ import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -24,20 +23,13 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.doOnLayout
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import app.omux.android.ControlActivity
-import app.omux.android.ModeTransition
 import app.tauri.plugin.Invoke
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
     private var workspaceWebView: WebView? = null
-    private var modeAnchor: View? = null
-    private var workspaceDark = false
-    private var revealWorkspaceOnResume = false
     private var pendingShortcut: String? = null
     private var deliveringShortcut = false
     private val workspaceUrl = "https://www.omni-x.co.in/dashboard"
@@ -59,51 +51,13 @@ class MainActivity : TauriActivity() {
                     }
                 }
             }
-            WebViewCompat.addWebMessageListener(
-                webView, "omnixAndroidMode", setOf("https://www.omni-x.co.in")
-            ) { _, message, _, isMainFrame, reply ->
-                if (isMainFrame && message.data == "show" && hasWindowFocus()) {
-                    showWorkspaceModeMenu(
-                        onShown = { reply.postMessage("shown") },
-                        switchMode = { reply.postMessage("omux") },
-                    )
-                }
-            }
         }
-    }
-
-    private fun showWorkspaceModeMenu(onShown: () -> Unit, switchMode: () -> Unit) {
-        val content = findViewById<FrameLayout>(android.R.id.content)
-        val anchor = modeAnchor?.takeIf { it.parent == content } ?: View(this).also { view ->
-            // Tauri attaches the WebView after onCreate. Anchor the picker once its header is shown.
-            val density = resources.displayMetrics.density
-            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            content.addView(view, FrameLayout.LayoutParams(1, (48 * density).roundToInt(), Gravity.TOP or Gravity.START).apply {
-                marginStart = (14 * density).roundToInt()
-                topMargin = (2 * density).roundToInt()
-            })
-            modeAnchor = view
-        }
-        anchor.doOnLayout {
-            if (anchor.isShown && hasWindowFocus()) {
-                ControlActivity.showModeMenu(anchor, false, workspaceDark, switchMode)
-                onShown()
-            }
-        }
-    }
-
-    fun prepareModeReveal() {
-        revealWorkspaceOnResume = true
     }
 
     override fun onResume() {
         super.onResume()
         AndroidAppUpdates.check(applicationContext)
         publishAppUpdate()
-        if (revealWorkspaceOnResume) {
-            revealWorkspaceOnResume = false
-            ModeTransition.show(this, false, workspaceDark)
-        }
     }
 
     fun publishAppUpdate() {
@@ -124,8 +78,7 @@ class MainActivity : TauriActivity() {
     }
 
     private fun tintSystemBars(dark: Boolean) {
-        workspaceDark = dark
-        val background = if (dark) Color.rgb(29, 39, 53) else Color.WHITE
+        val background = if (dark) Color.rgb(25, 25, 27) else Color.WHITE
         findViewById<View>(android.R.id.content).setBackgroundColor(background)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
@@ -171,7 +124,7 @@ class MainActivity : TauriActivity() {
         manager.setDynamicShortcuts(listOf(
             shortcut("chat", "New chat", android.R.drawable.ic_menu_edit),
             shortcut("search", "Search workspace", android.R.drawable.ic_menu_search),
-            shortcut("control", "Open Control", R.drawable.ic_desktop),
+            shortcut("control", "Open Omux", R.drawable.ic_desktop),
         ))
     }
 
@@ -258,7 +211,6 @@ class MainActivity : TauriActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AndroidAppUpdates.preferences(this).registerOnSharedPreferenceChangeListener(updateListener)
-        app.omux.android.TailscaleSession.install(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }

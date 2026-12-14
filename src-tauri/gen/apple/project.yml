@@ -61,8 +61,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: "0.1.7"
-        CFBundleVersion: "1007"
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2000"
     entitlements:
       path: omnix_iOS/omnix_iOS.entitlements
     scheme:

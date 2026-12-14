@@ -183,3 +183,21 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: bash omux/scripts/check-pairing-compatibility.sh Omnix-App
+
+  android-release-policy:
+    name: Android release safeguards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify metadata and release-only distribution
+        run: |
+          set -eu
+          python3 scripts/prepare_release.py
+          grep -Eq '^[0-9a-f]{64}$' scripts/android-release.sha256
+          grep -q 'android:name=".DevicePolicyApp"' src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          grep -q 'verify_release_apk.sh' .github/workflows/release.yml
+          if grep -q 'candidate/omnix-android-debug.apk' .github/workflows/release.yml; then exit 1; fi
+          if git ls-files | grep -Ei '\.(jks|keystore|pfx|p12|p8|key)$'; then exit 1; fi

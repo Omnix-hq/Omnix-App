@@ -26,6 +26,11 @@ require(releaseSigning.none { it != null } || releaseSigning.all { !it.isNullOrB
 }
 
 android {
+    providers.environmentVariable("OMUX_NETWORK_LIBS").orNull?.let { libs ->
+        sourceSets.getByName("main").jniLibs.srcDir(libs)
+        packaging.jniLibs.useLegacyPackaging = true
+        packaging.jniLibs.keepDebugSymbols.add("*/libomuxnet.so")
+    }
     compileSdk = 37
     namespace = "in.co.omnix.workspace"
     defaultConfig {
@@ -44,8 +49,8 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = providers.environmentVariable("OMNIX_ANDROID_VERSION_CODE")
-            .orElse("1007").get().toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.1.7")
+            .orElse("2000").get().toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.2.0")
     }
     signingConfigs {
         if (releaseSigning.all { it != null }) create("distribution") {

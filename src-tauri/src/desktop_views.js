@@ -63,10 +63,17 @@ function desktopViews(icons) {
   }
 
   function composer(view, mode = 'new') {
-    const title = mode === 'reply' ? `Reply to ${view.channel?.name || 'discussion'}…` : mode === 'follow' ? 'Ask a follow-up…' : `Ask about ${view.workspace?.name || 'your workspace'}…`;
+    const title = view.phone && mode === 'reply' ? (view.threadRoot ? 'Reply in thread' : 'Message #' + view.channel.name) : mode === 'reply' ? `Reply to ${view.channel?.name || 'discussion'}…` : mode === 'follow' ? 'Ask a follow-up…' : `Ask about ${view.workspace?.name || 'your workspace'}…`;
     if (view.phone) {
       const send = view.streaming ? button('Stop', 'stop', 'X', 'primary', true) : `<button type="submit" class="primary icon" aria-label="Send" ${view.draft.trim() && !view.busy ? '' : 'disabled'}>${icon('ArrowUp')}</button>`;
-      return `<div class="mobile-composer"><form id="composer"><div class="row"><textarea id="draft" rows="1" aria-label="${escape(title)}" placeholder="${escape(title)}" maxlength="12000">${escape(view.draft)}</textarea>${send}</div>${tools(button('Attach file', 'attach', 'Paperclip', 'plain', true), mode === 'reply' ? '' : button(view.contextLabel || 'Workspace context', 'context', 'Folder', 'plain'), ...view.attachments.map((file, index) => button(file.name, 'detach:' + index, 'X', 'plain')))}<input type="file" id="attach" hidden></form></div>`;
+      const files = view.attachments.map((file, index) => button(file.name, 'detach:' + index, 'X', 'plain')).join('');
+      const modePicker = mode === 'reply' ? '' : button(view.modeLabel || 'Auto', 'model', 'ChevronDown', 'plain answer-mode');
+      return `<div class="mobile-composer"><form id="composer">
+        ${files ? '<div class="file-strip">' + files + '</div>' : ''}
+        <textarea id="draft" rows="1" aria-label="${escape(title)}" placeholder="${escape(title)}" maxlength="${mode === 'reply' ? 6000 : 12000}">${escape(view.draft)}</textarea>
+        <div class="row">${button('Attach file', 'attach', 'Plus', 'plain', true)}${modePicker}${send}</div>
+        <input type="file" id="attach" hidden>
+      </form></div>`;
     }
     return `<form class="composer" id="composer"><textarea id="draft" aria-label="${escape(title)}" placeholder="${escape(title)}" maxlength="12000">${escape(view.draft)}</textarea><div class="row spread">${tools(button('Attach file', 'attach', 'Paperclip', 'plain', true), mode === 'reply' ? '' : button(view.contextLabel || 'Workspace context', 'context', 'Folder', 'plain') + button(view.modeLabel || 'Auto', 'model', '', 'plain'), ...view.attachments.map((file, index) => button(file.name, 'detach:' + index, 'X', 'plain')))}${view.streaming ? button('Stop', 'stop', 'X') : `<button type="submit" class="primary" ${view.draft.trim() && !view.busy ? '' : 'disabled'}>${icon('ArrowUp')}Send</button>`}</div><input type="file" id="attach" hidden></form>`;
   }
@@ -165,5 +172,5 @@ function desktopViews(icons) {
     return `<main class="content analytics">${heading('Analytics', `Review activity in ${view.workspace.name} over the ${view.period.toLowerCase()}.`, button(view.period, 'period', 'Calendar'))}<div class="metrics">${metrics.map(([label, value]) => `<div class="metric"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div><section class="card chart-card"><h2>Tasks completed by week</h2><div class="chart" aria-label="Tasks completed by week"><ol class="chart-scale" aria-hidden="true">${[3, 2, 1, 0].map(i => `<li>${i * step}</li>`).join('')}</ol><div class="chart-bars">${view.weeks.map(({ label, total }) => `<div class="chart-column"><div class="chart-bar" style="--bar-share:${total / max}"><strong>${total}</strong></div><small>${escape(label)}</small></div>`).join('')}</div></div></section></main>`;
   }
 
-  return { escape, icon, button, go, tools, mark, avatar, heading, state, notice, badge, date, safeURL, profilePhoto, labels, groups, shell, composer, home, newChat, thread, records, details, discussions, search, searchResults, inbox, workspaces, integrations, analytics };
+  return { escape, icon, button, go, tools, mark, avatar, heading, state, notice, badge, date, safeURL, profilePhoto, labels, groups, shell, composer, home, newChat, answerBody, thread, records, details, discussions, search, searchResults, inbox, workspaces, integrations, analytics };
 }
