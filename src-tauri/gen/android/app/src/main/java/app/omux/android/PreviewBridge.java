@@ -19,12 +19,14 @@ final class PreviewBridge implements Closeable {
     private final ServerSocket listener;
     private final List<Pairing> routes;
     private final int remotePort;
+    private final EmbeddedNetwork.Route embedded;
     private final ExecutorService workers = Executors.newFixedThreadPool(17);
     private final Semaphore slots = new Semaphore(8);
     private final Set<Socket> browsers = ConcurrentHashMap.newKeySet();
     private final Set<TerminalClient> tunnels = ConcurrentHashMap.newKeySet();
 
-    PreviewBridge(List<Pairing> routes, int remotePort) throws IOException {
+    PreviewBridge(List<Pairing> routes, int remotePort, EmbeddedNetwork.Route embedded) throws IOException {
+        this.embedded = embedded;
         this.routes = List.copyOf(routes);
         this.remotePort = remotePort;
         listener = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
@@ -64,6 +66,7 @@ final class PreviewBridge implements Closeable {
                 tunnels.add(candidate);
                 try {
                     if (listener.isClosed()) { candidate.close(); tunnels.remove(candidate); return; }
+                    if (TailscaleSession.isRemote(route.host())) candidate.embedded = embedded;
                     candidate.connect(route);
                     candidate.openPreview(remotePort);
                     tunnel = candidate;
@@ -73,7 +76,13 @@ final class PreviewBridge implements Closeable {
                     tunnels.remove(candidate);
                 }
             }
-            if (tunnel == null) return;
+            if (tunnel == null) {
+                browser.getOutputStream().write(("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n"
+                        + "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n"
+                        + "Omux could not reach the shared server. Check the Mac and share the port again.")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return;
+            }
             TerminalClient connected = tunnel;
             workers.execute(() -> {
                 try { copy(browser.getInputStream(), connected.previewOutput()); }

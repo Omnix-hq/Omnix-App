@@ -110,6 +110,16 @@ fn can_navigate(url: &Url) -> bool {
     }
 }
 
+fn integration_authorization(url: &Url) -> bool {
+    url.scheme() == "https" && url.port().is_none()
+        && url.username().is_empty() && url.password().is_none()
+        && matches!((url.host_str(), url.path()),
+            (Some("github.com"), "/login/oauth/authorize")
+            | (Some("slack.com"), "/oauth/v2/authorize")
+            | (Some("accounts.google.com"), "/o/oauth2/v2/auth"))
+        && url.query_pairs().any(|(key, value)| key == "state" && !value.is_empty())
+}
+
 fn requires_system_browser(url: &Url) -> bool {
     url.host_str() == Some("accounts.google.com")
 }
@@ -251,7 +261,8 @@ pub fn run() {
                         ios::sign_in(handle.clone(), &challenge);
                         return false;
                     }
-                    if let Some(destination) = website_destination(url) {
+                    if let Some(destination) = website_destination(url)
+                        .or_else(|| integration_authorization(url).then_some(url.as_str())) {
                         #[cfg(desktop)]
                         if open::that_detached(destination).is_err() {
                             eprintln!("Could not open Omnix settings in the browser");
@@ -448,6 +459,20 @@ mod tests {
         assert_eq!(url.host_str(), Some("www.omni-x.co.in"));
         assert_eq!(url.path(), "/chat");
         assert!(can_navigate(&url));
+    }
+
+    #[test]
+    fn provider_authorization_is_limited_to_the_expected_paths() {
+        for target in ["https://github.com/login/oauth/authorize?state=test",
+                       "https://slack.com/oauth/v2/authorize?state=test",
+                       "https://accounts.google.com/o/oauth2/v2/auth?state=test"] {
+            assert!(integration_authorization(&Url::parse(target).unwrap()));
+        }
+        for target in ["https://slack.com/oauth/v2/authorize",
+                       "https://github.com.example.com/login/oauth/authorize?state=test",
+                       "https://slack.com/other?state=test"] {
+            assert!(!integration_authorization(&Url::parse(target).unwrap()));
+        }
     }
 
     #[test]

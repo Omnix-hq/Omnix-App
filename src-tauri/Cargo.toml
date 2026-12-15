@@ -1,6 +1,6 @@
 [package]
 name = "omnix"
-version = "0.1.7"
+version = "0.2.0"
 description = "Installable client for the Omnix workspace"
 license = "MIT"
 edition = "2024"

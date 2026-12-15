@@ -5,3 +5,11 @@ src-tauri/gen/android/app/google-services.json
 firebase-debug.log*
 firestore-debug.log*
 supabase/.temp/
+
+# Local distribution credentials
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.p8
+*.key

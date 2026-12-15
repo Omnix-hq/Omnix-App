@@ -40,6 +40,7 @@ import java.util.UUID;
 final class TerminalClient implements Closeable {
     private static final int TIMEOUT_MS = 8000;
     private static final int FRAME_LIMIT = 1_048_576;
+    volatile EmbeddedNetwork.Route embedded;
     private volatile Socket socket = new Socket();
     private boolean closed;
     private static final String KEY_ALIAS = "omux-device-proof-v2";
@@ -49,13 +50,16 @@ final class TerminalClient implements Closeable {
     private static final String CONFIRMATION_LABEL = "EXPORTER-omux-pairing-confirmation-v2";
     private byte[] proof;
     private String pairingCode;
+    private volatile String trustedSession;
+    String trustedSession() { return trustedSession; }
+
     private boolean viewOnly = true;
     private InputStream input;
     private OutputStream output;
 
     record PermissionReview(String summary, String token) {}
 
-    record Terminal(String id, String title, String directory, boolean running, String activity, String attentionId,
+    record Terminal(String id, String title, String directory, String workspacePath, String branch, int limitMB, boolean running, String activity, String attentionId,
                     boolean supportsAttachments, String codexAction, boolean requiresMacReview,
                     boolean canApproveCodexPermission, boolean supportsWorkspaceUploads, PermissionReview permissionReview) {
         String status() {
@@ -67,9 +71,9 @@ final class TerminalClient implements Closeable {
                     case "auth" -> "Codex needs sign-in";
                     default -> "Needs input";
                 };
-                case "done" -> "Finished";
+                case "done" -> "Done";
+                case "idle" -> "Idle";
                 case "error" -> "Failed";
-                case "working" -> "Working";
                 default -> "Running";
             };
         }
@@ -140,7 +144,8 @@ final class TerminalClient implements Closeable {
     }
 
     private void establish(Socket socket, Pairing pairing) throws IOException {
-        socket.connect(new InetSocketAddress(pairing.host(), pairing.port()), TIMEOUT_MS);
+        if (embedded != null) embedded.connect(socket, pairing, TIMEOUT_MS);
+        else socket.connect(new InetSocketAddress(pairing.host(), pairing.port()), TIMEOUT_MS);
         socket.setSoTimeout(TIMEOUT_MS);
         socket.setTcpNoDelay(true);
 
@@ -173,7 +178,12 @@ final class TerminalClient implements Closeable {
     }
 
     List<Integer> previewPorts() throws IOException, JSONException {
-        var ports = request("list", null, null).optJSONArray("previewPorts");
+        var response = request("list", null, null);
+        // Mac build 209 only includes preview grants in the dedicated response.
+        if (!response.has("previewPorts") && response.optBoolean("supportsReview", false)) {
+            response = request("previewList", null, null);
+        }
+        var ports = response.optJSONArray("previewPorts");
         var result = new ArrayList<Integer>();
         if (ports != null) {
             for (int index = 0; index < ports.length(); index++) {
@@ -192,17 +202,46 @@ final class TerminalClient implements Closeable {
     InputStream previewInput() { return input; }
     OutputStream previewOutput() { return output; }
 
+    private volatile boolean supportsReview;
+
+    JSONObject review(String terminal, String kind) throws IOException, JSONException {
+        if (!supportsReview) throw new IOException("Update Omux on your Mac and reconnect to view shared reviews.");
+        return request("reviewSnapshot", terminal, null, null, null, null, 0,
+                new JSONObject().put("reviewKind", kind));
+    }
+
+    void propose(String terminal, String snapshot, String kind, String draft) throws IOException, JSONException {
+        byte[] data = draft.getBytes(StandardCharsets.UTF_8);
+        if (isViewOnly() || data.length == 0 || data.length > 16000) throw new Rejected("Use a writable device and a draft under 16 KB.");
+        JSONObject reply = request("reviewProposal", terminal, Base64.getEncoder().encodeToString(data),
+                null, snapshot, null, 0, new JSONObject().put("reviewKind", kind));
+        if (!reply.optBoolean("accepted")) throw new Rejected("Refresh Changes and try again.");
+    }
+
     List<Terminal> sessions() throws IOException, JSONException {
-        JSONArray items = request("list", null, null).getJSONArray("sessions");
+        JSONObject response = request("list", null, null);
+        supportsReview = response.optBoolean("supportsReview", false);
+        return decodeSessions(response.getJSONArray("sessions"));
+    }
+
+    static List<Terminal> decodeSessions(JSONArray items) throws JSONException {
+        var counts = new java.util.HashMap<String, Integer>();
         List<Terminal> terminals = new ArrayList<>(items.length());
         for (int index = 0; index < items.length(); index++) {
             JSONObject item = items.getJSONObject(index);
-            String title = item.getString("title");
+            String directory = item.getString("directory");
+            String path = item.optString("workspacePath", directory);
+            String title = item.optString("workspaceName", "").strip();
+            if (title.isBlank()) title = new java.io.File(path.replace('\\', '/')).getName();
+            if (title.isBlank()) title = "Workspace";
+            int number = counts.merge(item.optString("workspaceID", path), 1, Integer::sum);
+            if (number > 1) title += " · " + number;
             JSONObject review = item.optJSONObject("commandPermissionReview");
             PermissionReview permission = review == null ? null
                     : new PermissionReview(review.getString("summary"), review.getString("token"));
-            terminals.add(new Terminal(item.getString("id"), title.isEmpty() ? "Terminal" : title,
-                    item.getString("directory"), item.getBoolean("isRunning"),
+            terminals.add(new Terminal(item.getString("id"), title,
+                    directory, path, item.optString("gitBranch", ""),
+                    item.optInt("uploadLimitBytes") >= 64 * 1024 * 1024 ? 64 : 16, item.getBoolean("isRunning"),
                     item.optString("activity", ""), item.optString("attentionID", ""),
                     item.optBoolean("supportsAttachments"), item.optString("codexAction", ""), item.optBoolean("requiresMacReview"),
                     item.optBoolean("canApproveCodexPermission"), item.optBoolean("supportsWorkspaceUploads"), permission));
@@ -214,39 +253,54 @@ final class TerminalClient implements Closeable {
         return TerminalFrame.decode(request("screen", id, null).getJSONObject("screen"));
     }
 
-    void send(String id, String value) throws IOException, JSONException {
+    void pasteReceived(String id, String path) throws IOException, JSONException {
+        JSONObject reply = request("pasteReceived", id, null, null, null, null, 0,
+                new JSONObject().put("uploadedPath", path));
+        if (!reply.optBoolean("accepted")) throw new Rejected("Couldn’t paste the saved path.");
+    }
+
+    void send(String id, String value, String grant) throws IOException, JSONException {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > 65_536) {
             throw new Rejected("Terminal input must be between 1 and 65,536 bytes.");
         }
-        request("input", id, Base64.getEncoder().encodeToString(bytes));
+        if (grant != null && !grant.equals(trustedSession)) throw new Rejected("Trust changed. Retry.");
+        request("input", id, Base64.getEncoder().encodeToString(bytes), null, null, null, 0,
+                new JSONObject().put("trustedSession", grant));
     }
 
-    void attach(String terminal, String name, InputStream file) throws IOException, JSONException {
+    String attach(String terminal, String name, InputStream file, int limitMB, java.util.function.IntConsumer progress) throws IOException, JSONException {
         request("attachmentStart", terminal, null, null, null, name);
-        transfer(terminal, file, bytes -> {});
+        return transfer(terminal, file, limitMB, progress).optString("uploadedPath", "");
     }
 
-    String upload(String terminal, String name, String folder, String conflict, InputStream file,
+    record Upload(String path, boolean pasted) {}
+
+    Upload upload(String terminal, String name, String folder, String conflict, boolean paste, InputStream file, int limitMB,
                   java.util.function.IntConsumer progress) throws IOException, JSONException {
         request("attachmentStart", terminal, null, null, null, name, 0,
-                new JSONObject().put("uploadFolder", folder).put("uploadConflict", conflict));
-        JSONObject result = transfer(terminal, file, progress);
+                new JSONObject().put("uploadFolder", folder).put("uploadConflict", conflict).put("pasteUpload", paste));
+        JSONObject result = transfer(terminal, file, limitMB, progress);
         if (result.optBoolean("uploadNameConflict")) return null;
-        return result.getString("uploadedName");
+        return new Upload(result.optString("uploadedPath", result.getString("uploadedName")), result.optBoolean("pastedUpload"));
     }
 
-    private JSONObject transfer(String terminal, InputStream file, java.util.function.IntConsumer progress)
+    private JSONObject transfer(String terminal, InputStream file, int limitMB, java.util.function.IntConsumer progress)
             throws IOException, JSONException {
-        final int limit = 16 * 1024 * 1024;
+        final int limit = limitMB * 1024 * 1024;
         byte[] buffer = new byte[256 * 1024];
         try {
             int total = 0;
+            // Keep large files below the Mac's per-peer request limit.
+            long nextChunk = 0;
             for (int count; (count = file.read(buffer)) != -1; ) {
                 if (count == 0) continue;
-                if (total > limit - count) throw new Rejected("Choose a file up to 16 MB.");
+                if (total > limit - count) throw new Rejected("Choose a file up to " + limitMB + " MB.");
                 total += count;
                 var bytes = java.util.Arrays.copyOf(buffer, count);
+                long delay = nextChunk - android.os.SystemClock.elapsedRealtime();
+                if (delay > 0) android.os.SystemClock.sleep(delay);
+                nextChunk = android.os.SystemClock.elapsedRealtime() + 40;
                 request("attachmentChunk", terminal, Base64.getEncoder().encodeToString(bytes));
                 progress.accept(total);
             }
@@ -312,17 +366,40 @@ final class TerminalClient implements Closeable {
         output.write((request + "\n").getBytes(StandardCharsets.UTF_8));
         output.flush();
 
+        int previous = socket.getSoTimeout();
+        int timeout = responseTimeout(operation, previous);
+        if (timeout != previous) socket.setSoTimeout(timeout);
+        ByteArrayOutputStream frame;
+        try {
+            frame = readFrame();
+        } finally {
+            if (timeout != previous && !socket.isClosed()) socket.setSoTimeout(previous);
+        }
+
+        JSONObject reply = new JSONObject(new String(frame.toByteArray(), StandardCharsets.UTF_8));
+        if (!id.equalsIgnoreCase(reply.getString("id"))) throw new IOException("Unexpected reply");
+        if (reply.has("error")) throw new Rejected(reply.getString("error"));
+        if ("list".equals(operation)) trustedSession = reply.optString("trustedSession", null);
+        return reply;
+    }
+
+    static int responseTimeout(String operation, int current) {
+        // Allow time for a person to review a single action. Never replay it.
+        return switch (operation) {
+            case "input", "reply", "commandPermission", "attachmentStart", "pasteReceived" ->
+                    Math.max(current, 120_000);
+            default -> current;
+        };
+    }
+
+    private ByteArrayOutputStream readFrame() throws IOException {
         ByteArrayOutputStream frame = new ByteArrayOutputStream();
         for (int value; (value = input.read()) != '\n'; ) {
             if (value == -1) throw new EOFException();
             if (frame.size() == FRAME_LIMIT) throw new IOException("Reply too large");
             frame.write(value);
         }
-
-        JSONObject reply = new JSONObject(new String(frame.toByteArray(), StandardCharsets.UTF_8));
-        if (!id.equalsIgnoreCase(reply.getString("id"))) throw new IOException("Unexpected reply");
-        if (reply.has("error")) throw new Rejected(reply.getString("error"));
-        return reply;
+        return frame;
     }
 
     @Override
@@ -337,7 +414,9 @@ final class TerminalClient implements Closeable {
 
     static final class Rejected extends IOException {
         Rejected(String message) {
-            super(message);
+            super("Desktop approval denied or expired.".equals(message)
+                    ? "Action denied or expired. Check the approval prompt on your unlocked Mac when you retry."
+                    : message);
         }
     }
 }

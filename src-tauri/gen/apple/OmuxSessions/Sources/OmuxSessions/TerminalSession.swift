@@ -9,6 +9,10 @@ public struct TerminalSessionInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let workspaceID: UUID
     public var title: String
+    public var workspaceName: String?
+    public var workspacePath: String?
+    public var gitBranch: String?
+    public var uploadLimitBytes: Int?
     public var directory: String
     public var columns: Int
     public var rows: Int

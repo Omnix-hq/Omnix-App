@@ -161,7 +161,7 @@ public final class RemoteTerminalClient {
     }
 
     public func upload(_ file: URL, named name: String, to id: UUID, folder: String,
-                       conflict: UploadConflict, progress: (Int) -> Void) async throws -> String? {
+                       conflict: UploadConflict, limitMB: Int = 16, progress: (Int) -> Void) async throws -> String? {
         let securityScoped = file.startAccessingSecurityScopedResource()
         defer { if securityScoped { file.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: file)
@@ -173,8 +173,8 @@ public final class RemoteTerminalClient {
             while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
                 try Task.checkCancellation()
                 total += chunk.count
-                guard total <= 16 * 1024 * 1024 else {
-                    throw RemoteSessionError.rejected("Choose a file up to 16 MB.")
+                guard total <= min(64, limitMB) * 1024 * 1024 else {
+                    throw RemoteSessionError.rejected("Choose a file up to \(limitMB) MB.")
                 }
                 _ = try await request(.attachmentChunk, sessionID: id, bytes: chunk)
                 progress(total)

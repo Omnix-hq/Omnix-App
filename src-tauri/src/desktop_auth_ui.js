@@ -8,7 +8,7 @@ function installDesktopAuth(css, platform) {
     if (doc[installed]) return;
     doc[installed] = true;
   }
-  let retriedSignIn = false;
+
   const element = (tag, className, label) => {
     const node = doc.createElement(tag);
     if (className) node.className = className;
@@ -31,6 +31,15 @@ function installDesktopAuth(css, platform) {
     if (phone && !doc.documentElement.hasAttribute('data-on-phone-auth')) {
       doc.documentElement.dataset.onDesktop = '';
       doc.documentElement.dataset.onPhoneAuth = '';
+    }
+    if (phone) {
+      // The hosted email-code screen and legacy forms use different card layouts.
+      const form = doc.querySelector('input[type="email"]')?.form;
+      const shortcut = doc.querySelector('.on-phone-omux');
+      if (shortcut && (!form || shortcut.previousElementSibling !== form)) shortcut.remove();
+      if (form && !doc.querySelector('.on-phone-omux')) {
+        form.after(button('Open Omux', () => window.omnixOpenShortcut?.('control'), 'on-phone-omux'));
+      }
     }
     const legacy = doc.querySelector('.auth-page-shell form');
     const card = doc.querySelector('[class*="Auth_formCard"]') || legacy?.parentElement;
@@ -67,18 +76,19 @@ function installDesktopAuth(css, platform) {
       const options = element('div', 'on-auth-choose');
       const email = element('div', 'on-auth-email');
       options.append(element('h1', '', 'Sign in to Omnix'), element('p', '', phone ? 'Open your workspace from this device.' : 'Use your Omnix account to open your workspace.'));
-      email.append(element('h1', '', 'Sign in with email'), element('p', '', 'Enter the email and password for your Omnix account.'));
+      email.append(element('h1', '', 'Sign in with email'), element('p', '', 'Use your existing Omnix email. New here? Create an account first.'));
       copy.append(options, email);
       form.before(copy);
       const methods = element('div', 'on-desktop-auth-methods');
       methods.dataset.omnixNative = '';
-      const start = button('Continue with Google', () => google()?.click(), 'on-desktop-primary');
+      const start = link('Create an Omnix account', '/register');
       const chooseEmail = button('Sign in with email', () => {
         card.dataset.onDesktopAuth = 'email';
         form.querySelector('input[type="email"]')?.focus();
       });
       const help = link(phone ? 'Connection help' : 'Need help signing in?', '/.well-known/omnix-desktop-help');
-      methods.append(start, chooseEmail, help);
+      chooseEmail.className = 'on-desktop-primary';
+      methods.append(chooseEmail, start, help);
       const back = button('Back to sign in', () => {
         card.dataset.onDesktopAuth = 'choose';
         start.focus();
@@ -87,16 +97,7 @@ function installDesktopAuth(css, platform) {
       card.append(methods, back);
       if (card.dataset.onDesktopAuth === 'email') form.querySelector('input[type="email"]')?.focus();
     }
-    const start = card.querySelector('.on-desktop-auth-methods button');
-    const unavailable = google()?.disabled !== false;
-    if (start.disabled !== unavailable) start.disabled = unavailable;
-    if (mode === 'retry' && !unavailable && !retriedSignIn) {
-      retriedSignIn = true;
-      const url = new URL(location.href);
-      url.searchParams.delete('desktopSignIn');
-      history.replaceState(history.state, '', url);
-      google()?.click();
-    }
+
   }
 
   doc.documentElement.dataset.onDesktop = '';

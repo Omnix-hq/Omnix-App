@@ -23,7 +23,7 @@ python3 scripts/verify_managed_notifications.py
 
 ## Omnix Control
 
-On Android or iOS, choose **Omux** from the app mode menu to discover or pair with an existing Omux Mac host. The Mac must be reachable on your local network or over Tailscale. Account-based discovery can use the workspace session or a browser verification flow. You can also pair with a QR code or link from Mobile Access. Keep pairing links private.
+On Android or iOS, tap **Omux** on the chat screen to discover or pair with an existing Omux Mac host. The Mac must be reachable on your local network or over Tailscale. Account-based discovery can use the workspace session or a browser verification flow. You can also pair with a QR code or link from Mobile Access. Keep pairing links private.
 
 On Android, the Agent inbox shows paired terminals that need input, finished, or reported a failure. **Watch this Mac** keeps a user-visible watch running and opens the matching terminal from a notification. With compatible Mac host and agent hooks, Android checks the receipt of a reply after reconnecting instead of automatically resending it. Failed sends preserve drafts in memory.
 
@@ -41,6 +41,12 @@ npx -y --package firebase-tools@latest -c 'node scripts/stage_firestore_workspac
 ```
 
 Both migration scripts require an explicit `--apply` to import accounts or write a workspace snapshot. The account migration uses private temporary files and cleans them up. The workspace snapshot preserves record IDs and membership links. Files continue to reference their existing storage objects, and invitation bearer tokens are excluded. Reconcile subsequent Supabase writes before any live database cutover.
+
+## Mobile connections
+
+Deploy the API with the Slack authorization routes and connector editing support before using those features in the app. Configure each provider on the server. Keep client secrets and encryption keys out of the mobile build. GitHub and Slack require workspace management permission. Authorize in the system browser, return to Integrations and confirm the pending Slack channel within ten minutes. Connecting a channel does not automatically send messages.
+
+Source setup requests describe a repository, shared folder or database. The server validates edits against the owner, workspace and connection state. For Google Drive, complete the separate provider authorization step.
 
 ## Optional Firestore Inbox storage
 

@@ -23,6 +23,10 @@ public final class TerminalShareActivity extends Activity {
                 // The externally supplied intent didn't include a document URI.
             }
         }
+        if (file == null && Intent.ACTION_SEND.equals(share.getAction()) && share.getClipData() != null
+                && share.getClipData().getItemCount() == 1) {
+            file = share.getClipData().getItemAt(0).getUri();
+        }
         if (file == null || !"content".equals(file.getScheme())) {
             Toast.makeText(this, "Share a photo or file to Omux.", Toast.LENGTH_SHORT).show();
         } else {

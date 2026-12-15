@@ -174,6 +174,7 @@ jobs:
     env:
       OMNIX_ANDROID_VERSION_CODE: ${{ needs.metadata.outputs.android_code }}
       VERSION: ${{ needs.metadata.outputs.version }}
+      OMUX_REVISION: ${{ vars.OMUX_NETWORK_COMMIT || '3cf08ded0b467dac0814df0d9b97ad1885856000' }}
       DEBUG_FINGERPRINT: 43ae63e62c2111a4dcef8a662038c1d973ba71e959b677a5d5b1a793c9feb04a
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -198,28 +199,32 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_BUILD_TOOLS=$ANDROID_HOME/build-tools/$build_tools" >> "$GITHUB_ENV"
       - run: npm ci
-      - name: Verify the existing debug signing identity and build the APK
+      - name: Require a reviewed Omux network helper revision
         env:
-          DEBUG_KEYSTORE: ${{ secrets.OMNIX_ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          REVISION: ${{ env.OMUX_REVISION }}
+        run: '[[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Omnix-hq/omux
+          ref: ${{ env.OMUX_REVISION }}
+          path: network-source
+          persist-credentials: false
+      - name: Build the ARM64 helper before loading signing credentials
+        run: |
+          export OMUX_NETWORK_LIBS="$RUNNER_TEMP/android-libs"
+          ANDROID_NDK_HOME="$NDK_HOME" bash network-source/scripts/build-android-network.sh
+          echo "OMUX_NETWORK_LIBS=$OMUX_NETWORK_LIBS" >> "$GITHUB_ENV"
+      - name: Check production Firebase registration
+        env:
           FIREBASE_CONFIG: ${{ secrets.OMNIX_ANDROID_GOOGLE_SERVICES_BASE64 }}
         run: |
-          : "${DEBUG_KEYSTORE:?The original Android debug signing key is required}"
-          : "${FIREBASE_CONFIG:?The existing Firebase client configuration is required}"
-          umask 077
-          mkdir -p "$HOME/.android" candidate
-          printf '%s' "$DEBUG_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
-          signer=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | sha256sum)
-          test "${signer%% *}" = "$DEBUG_FINGERPRINT"
+          set -eu
+          mkdir -p candidate
           printf '%s' "$FIREBASE_CONFIG" | base64 --decode > src-tauri/gen/android/app/google-services.json
           jq -e '.project_info.project_id == "omnix-61746" and
-            any(.client[]; .client_info.android_client_info.package_name == "in.co.omnix.workspace.debug")' \
+            any(.client[]; .client_info.android_client_info.package_name == "in.co.omnix.workspace")' \
             src-tauri/gen/android/app/google-services.json >/dev/null
-          unset DEBUG_KEYSTORE FIREBASE_CONFIG
-          npm run tauri -- android build --ci --debug --apk --target aarch64
-          apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
-          bash scripts/verify_release_apk.sh "$apk" in.co.omnix.workspace.debug "$VERSION" "$OMNIX_ANDROID_VERSION_CODE" "$DEBUG_FINGERPRINT"
-          cp "$apk" candidate/omnix-android-debug.apk
-      - name: Build the optional production APK
+      - name: Build and verify the production APK
         env:
           KEYSTORE: ${{ secrets.OMNIX_ANDROID_KEYSTORE_BASE64 }}
           OMNIX_ANDROID_STORE_PASSWORD: ${{ secrets.OMNIX_ANDROID_STORE_PASSWORD }}
@@ -227,13 +232,11 @@ jobs:
           OMNIX_ANDROID_KEY_PASSWORD: ${{ secrets.OMNIX_ANDROID_KEY_PASSWORD }}
           FINGERPRINT: ${{ vars.OMNIX_ANDROID_CERT_SHA256 }}
         run: |
-          if [[ -z "$KEYSTORE$OMNIX_ANDROID_STORE_PASSWORD$OMNIX_ANDROID_KEY_ALIAS$OMNIX_ANDROID_KEY_PASSWORD$FINGERPRINT" ]]; then
-            echo 'Production Android signing is unavailable.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          set -eu
           : "${KEYSTORE:?}" "${OMNIX_ANDROID_STORE_PASSWORD:?}" "${OMNIX_ANDROID_KEY_ALIAS:?}"
           : "${OMNIX_ANDROID_KEY_PASSWORD:?}" "${FINGERPRINT:?}"
           fingerprint=${FINGERPRINT//:/}
+          test "${fingerprint,,}" = "$(cat scripts/android-release.sha256)"
           test "${fingerprint,,}" != "$DEBUG_FINGERPRINT"
           umask 077
           export OMNIX_ANDROID_KEYSTORE="$RUNNER_TEMP/omnix-production.keystore"
@@ -243,6 +246,7 @@ jobs:
           npm run tauri -- android build --ci --apk --target aarch64
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           bash scripts/verify_release_apk.sh "$apk" in.co.omnix.workspace "$VERSION" "$OMNIX_ANDROID_VERSION_CODE" "$FINGERPRINT"
+          unzip -Z1 "$apk" | grep -x 'lib/arm64-v8a/libomuxnet.so'
           cp "$apk" candidate/omnix-android.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

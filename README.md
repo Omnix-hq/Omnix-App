@@ -3,6 +3,12 @@
 
 # Omnix App
 
+### Android and Omux 0.2 preview
+
+Open **Omux → Sessions** and select a paired desktop workspace. Under Strict Mode, wait for desktop approval before expecting an input or upload to arrive. Check Sent files for the desktop path. If the desktop quits while keeping terminals running, reopen Omux on the computer to restore phone access.
+
+Keep the same package ID and signing identity for in-place updates. A development APK and a production APK can appear as separate apps. Keep the existing installation until you have verified access to your account and data.
+
 **Search technical docs, discuss decisions, and track engineering work.**
 
 [Download](#download) · [Screenshots](#screenshots) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md) · [Website](https://www.omni-x.co.in/)
@@ -14,6 +20,14 @@
 </div>
 
 Omnix gives engineering teams one workspace for technical documents, discussions, decisions, and tasks. Search your team's sources, ask questions about them, and open the evidence behind an answer. On Android and iOS, switch to **Omux** to work with terminal sessions running on your Mac.
+
+## Paired code review preview
+
+On a compatible Mac preview, open **GitHub** or **Changes**, review the selected results and choose **Share with phone**. All currently paired devices with access to that workspace can read this snapshot for ten minutes. Stop sharing prevents new reads. It does not erase copies.
+
+On Android, choose **Omux → Sessions → GitHub, Changes or Omnix**, then select the Omux workspace. For Omnix, choose Tasks, Decisions or Initiatives after sharing that list from Mac. Open a result to follow its original link. Diffs use 100-line pages. Copy diff includes the shared text, including lines shortened on screen. To see newer results, share again from Mac and tap **Refresh**.
+
+A writable pairing can send a **Commit draft** or **PR draft** from Changes. In Mac **Changes → Commit** or **Draft PR**, choose **Import phone draft** before the share expires. Review and confirm on the Mac. Sharing a new diff replaces the previous drafts. Phone drafts cannot run commands or publish code.
 
 ## Download
 
@@ -36,11 +50,11 @@ Compare downloads with the release’s `SHA256SUMS.txt` before opening them. On 
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/android-home.png" width="290" alt="Omnix on Android with the Engineering workspace and recent chats, decisions, and tasks">
+  <img src="docs/screenshots/android-home.png" width="290" alt="Omnix mobile chat with three suggested prompts and a message field in the Studio workspace">
   <img src="docs/screenshots/android-workspaces.png" width="290" alt="Omnix on Android showing the Engineering workspace and its subspaces in the workspace switcher">
 </p>
 
-Captured from the running macOS client and Android emulator using a local sample workspace.
+These screens use sample workspaces. The chat preview uses the mobile interface in Chromium. The macOS and workspace switcher screenshots come from the desktop client and Android emulator.
 
 <details>
 <summary>Desktop chat and source inspector</summary>
@@ -53,19 +67,57 @@ Captured from the running macOS client and Android emulator using a local sample
 
 Sign in and choose a workspace. Search for a runbook, decision, or discussion, or ask a question in chat and open the linked sources when the answer includes them. Use Inbox to follow mentions and return to work that needs your attention. Track tasks in a list or on a board.
 
-On mobile, tap the workspace name to switch spaces and expand a parent workspace to see its subspaces. Android launcher shortcuts can open chat, Search, or Omux directly.
+After signing in on mobile, look for **Omux** in the upper right of the new chat screen. From an open conversation, go back to new chat to see it. Start typing in chat or tap a suggestion to edit it before sending. Open the top-left menu for recent chats, Search, Inbox, Discussions, Decisions and Workspace tools. Tap the workspace name on Home or Discussions to switch spaces. Tap each parent’s arrow to reveal the next level of accessible subspaces. An open menu updates when the workspace list or profile photo finishes loading. Android launcher shortcuts can open chat, Search, or Omux directly.
+
+Open **Discussions** from the menu or Workspace tools. Search channels by name, purpose or latest message. **Unread** uses read times on this device when the server does not supply them. Open a channel to read messages, attach files and send a message. Tap the reply icon or reply count to open a thread. Open conversations check for updates every ten seconds while the app is visible.
+
+Open **Decisions** from either the menu or Workspace tools for the same feed of team decisions. Swipe the channel strip to filter by status, search by author or text, and open a decision to review its rationale, change status or follow linked work. **New decision** lets you choose a status before saving.
+
+In **Workspace tools → Analytics**, choose 7, 30 or 90 calendar days. **Graph** shows activity over time. Tap a bar to inspect its date range. **Pie** shows the share of each activity. **Numbers** compares counts with the preceding period. Counts come from available workspace conversations, decisions and completed tasks. Missing categories appear as a dash.
+
+### Manage workspace work on mobile
+
+- In **Tasks**, switch between all tasks, your assignments, other people's assignments and unassigned work.
+- In **Initiatives**, review completion charts and use the monthly calendar to find target dates.
+- In **Team**, check profile photos and role badges. Founders can edit eligible members' roles and set **Level or job title**. This label describes their work without granting extra permissions.
+- In **Sources**, upload a file or add a knowledge link, repository, drive or database. You can edit eligible connections you own. Repository, drive and database setup requests may need additional configuration before data is available. Google Drive authorization is a separate action.
+- In **Integrations**, workspace managers can authorize GitHub or Slack in the browser. Return to Omnix to confirm the Slack channel. See [backend requirements](docs/backend.md#mobile-connections).
 
 ## Connect your phone to Omux
 
 [Omux](https://github.com/Omnix-hq/omux) runs the terminal sessions on your Mac.
 
+On an ARM64 Android build with the optional helper, open **Omux → Account → Remote access → Connect built-in Tailscale**. Confirm, sign in to the same private network as the Mac and wait for Connected. Pair using the numeric Tailscale address in the Mac QR code. This registers `omux-phone` and keeps its identity in app storage excluded from backup. It carries Omux traffic without changing Android’s VPN. Use **Disconnect built-in Tailscale** to stop it. Leaving Omux for Omnix or signing out also stops it. Switching to the browser for sign-in keeps it running. Starting again can reuse the device identity. Remove the device in Tailscale to revoke it. Existing system VPNs and their indicators remain under your control.
+
+For the installed app option, **Connect Tailscale for remote Macs** is optional. Omux requests a connection from the configured Tailscale app only when trying a Tailscale address and no active VPN is detected. Opening Omnix or pairing over local Wi-Fi leaves the VPN alone. Android shows VPN status. Disconnect in Tailscale when finished. When a Mac provides multiple approved routes, Android tries local addresses first. A single QR code is tied to the chosen address.
+
 1. On the Mac, open **Mobile Access**, enable it, and create an invitation. Choose an address your phone can reach on your local network or through Tailscale.
-2. On your phone, open the app mode menu at the top left, choose **Omux**, and select **Add device**. Scan the QR code or paste the invitation link.
+2. Tap **Omux** at the top right of chat or **Open Omux** below the email sign-in form. Scan the QR code or paste the invitation link. Tap **Omnix** to return to your workspace.
 3. Enter the phone's confirmation code in **Mobile Access** on your Mac. Open a paired terminal from the phone.
 
-When you reopen Omux mode, the app reconnects using your saved pairing if the Mac is reachable and unlocked. To respond to a Codex terminal permission prompt from your phone, enable **Allow Codex approvals** for this full-control phone in **Mobile Access** on your Mac. Read the prompt on your phone, then use the arrow keys and **Return** to choose.
+If reconnecting fails, check the network and **Mobile Access**. If the Mac no longer lists your phone, create a fresh invitation and tap **Pair again or manage saved Mac**. Keep Omux in the foreground on the Mac when approving input or uploads. Android waits up to two minutes for the desktop approval response. Check the terminal before retrying if the connection drops.
 
-On Android, the Agent inbox shows paired terminals that need attention. For network setup and pairing permissions, see the [Omux pairing guide](https://github.com/Omnix-hq/omux/blob/main/docs/user-guide.md#pair-a-phone).
+You can also select a photo of the invitation QR code. Keep the entire square visible. With an updated Mac host, **Sessions** follows the Mac sidebar order, including pinned workspaces. Each terminal shows its workspace name, status, folder and available Git branch or worktree details. A separate working directory appears only when it differs from the workspace folder. Older hosts use folder names as a fallback.
+
+On Android, scroll with one or two fingers to read earlier output. Live updates keep your scroll position while you read. Tap the down arrow or **Options → Jump to latest** to stop a swipe and return to the bottom. With **Follow new output** enabled, the terminal stays at the bottom as new output arrives. In a writable local terminal, choose **Upload** to send a file, image or video. Updated clients and hosts support up to 64 MB per file. Older versions are limited to 16 MB.
+
+**Trusted Session** is optional for a phone paired in **Strict Mode**. In Mobile Access, select that phone and choose 15 minutes, 1 hour or 8 hours. On Mac, turn off Current workspace only before pairing for control. On Android 11 or later, tap Unlock, verify with a strong biometric, then tap again to send. Returning from the background requires verification again. If unavailable, choose End trust now on the desktop to return to Strict Mode. Older clients still need desktop approval.
+
+Trust allows commands as your desktop user across all open terminals. The biometric check is local to the Android app. A compromised phone could send commands during the grant. File uploads and explicit permission decisions still require desktop review. Shell text can perform sensitive actions that Omux cannot identify. Expiry or End trust now returns to per-action review. Revoke or disconnect to remove access entirely. Locking the desktop or quitting ends trust. Running jobs continue.
+
+On Windows 11 x64 previews with **Mobile access**, scan the PC invitation in Omnix on Android and confirm the matching code on Windows. Pair again after locking Windows or quitting. Strict Mode enables reviewed uploads to the project folder, **Received** in Explorer, **Sent files** on Android and sharing a local development server for up to 15 minutes. Older Windows builds without this control support local workspaces only.
+
+On Mac and Windows, choose **Received** to copy a path or reveal a file. **Open** previews supported files in the right panel. Double-click the filename to rename it in place. **Delete** asks before moving the file to Trash or the Recycle Bin. Clearing history keeps the files. The phone retains the original transfer path after desktop changes. On Android, tap the folder path above the terminal to read or copy it in full. Low-contrast terminal text adjusts against the background, including highlighted output. Open **Sessions → Sent files** or **Options → Sent files** inside a terminal. Select a file and choose **Copy path** or, inside a writable terminal, **Paste in terminal**. Review the pasted path before pressing Enter. The phone list is scoped to the current account and computer pairing. Pairing again with a new QR code can start a new list.
+
+Each list keeps up to 200 recent paths from confirmed transfers. Upload saves to the active terminal directory or the existing subfolder you select. Temporary attachments use a private omux-mobile folder under the Mac temporary directory and last up to 15 minutes while access remains active. Clearing history on one device leaves files and the other device’s list untouched.
+
+On Mac, share a listening port from the workspace’s ports menu. On Android, choose **Sessions → Previews** and select the port. Stop sharing from the Mac ports menu.
+
+On Android, choose **Save and paste** to insert the saved Mac file path into the active terminal without pressing Enter. Check the path and add instructions before submitting to an agent that can read the file. Choose **Save only** to store the file without changing terminal input. The confirmation shows the final Mac path. Files go into the current Mac terminal folder or the existing subfolder you choose. After restarting the host, share the localhost port again and reopen it in Phone previews.
+
+When you reopen Omux mode, the app reconnects using your saved pairing if the Mac is reachable and unlocked. To respond to a Codex terminal permission prompt from your phone, enable **Allow Codex approvals** for this control-enabled phone in **Mobile Access** on your Mac. Read the prompt on your phone, then use the arrow keys and **Return** to choose.
+
+Tap the Omux bell to see **All** or **Unread** updates grouped by date. Use the top menu to mark everything read or clear history. Individual actions are in the row menu on Android and available by swiping on iOS. On Android, the bell menu also opens system notification settings and offers watch and push controls when supported by the connected Mac. The Agent inbox shows paired terminals that need attention. For network setup and pairing permissions, see the [Omux pairing guide](https://github.com/Omnix-hq/omux/blob/main/docs/user-guide.md#pair-a-phone).
 
 To start the CLI from a terminal, install it on the Mac and choose **Options → Start Omnix CLI** on the phone. [Omnix CLI](https://github.com/Omnix-hq/Omnix-CLI)
 
@@ -112,3 +164,9 @@ For ordinary bugs and feature requests, use [GitHub Issues](https://github.com/O
 ## License
 
 Omnix App project code is licensed under [MIT](LICENSE). Bundled assets and dependencies retain their own license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+### Android v0.2.0 release candidate
+
+Use **omnix-android.apk** from a verified stable GitHub release, or select this exact APK in Obtainium. Existing .debug preview installs are separate from the production application in.co.omnix.workspace. Keep the old app until you have confirmed sign-in and restored your connections. The production certificate SHA-256 is in scripts/android-release.sha256. Android may still request installation permission or display safety warnings. Google Play distribution is planned separately.
+
+Choose **Sign in with email** to verify an existing Omnix account, or explicitly create an account first. Release builds close when they detect a debugger, development settings or active USB tethering. Some Android versions hide these signals. The desktop independently decides whether to allow terminal input.

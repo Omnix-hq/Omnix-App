@@ -60,14 +60,31 @@ record TerminalFrame(String text, int foreground, int background, List<Run> runs
         return new TerminalFrame(text.toString(), 0, 0, java.util.Collections.emptyList(), approvalAttention);
     }
 
+    int canvasColor() { return background == 0 ? 0xff141517 : background; }
+    int textColor() { return readable(foreground == 0 ? 0xffe7edf4 : foreground, canvasColor()); }
+
+    // Preserve the agent's palette where possible, including reverse-video runs.
+    static int readable(int ink, int paper) {
+        if (androidx.core.graphics.ColorUtils.calculateContrast(ink, paper) >= 4.5) return ink;
+        int target = android.graphics.Color.luminance(paper) > 0.179f ? 0xff000000 : 0xffffffff;
+        for (int step = 1; step < 10; step++) {
+            int adjusted = androidx.core.graphics.ColorUtils.blendARGB(ink, target, step / 10f);
+            if (androidx.core.graphics.ColorUtils.calculateContrast(adjusted, paper) >= 4.5) return adjusted;
+        }
+        return target;
+    }
+
     CharSequence styledText() {
         if (runs.isEmpty()) return text;
         SpannableString styled = new SpannableString(text);
+        int base = textColor();
         for (Run run : runs) {
             int start = run.start();
             int end = start + run.length();
             int flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
-            if (run.foreground() != 0) styled.setSpan(new ForegroundColorSpan(run.foreground()), start, end, flags);
+            int ink = readable(run.foreground() == 0 ? base : run.foreground(),
+                    run.background() == 0 ? canvasColor() : run.background());
+            if (ink != base) styled.setSpan(new ForegroundColorSpan(ink), start, end, flags);
             if (run.background() != 0) styled.setSpan(new BackgroundColorSpan(run.background()), start, end, flags);
             int face = ((run.style() & 1) != 0 ? Typeface.BOLD : 0) | ((run.style() & 64) != 0 ? Typeface.ITALIC : 0);
             if (face != 0) styled.setSpan(new StyleSpan(face), start, end, flags);
