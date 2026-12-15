@@ -1949,7 +1949,8 @@ public final class ControlActivity extends ComponentActivity {
         if (!nativeAction.isEmpty() && actionAttention == null) return;
         PendingReply reply = actionAttention == null && replyAttention != null && value.endsWith("\r")
                 ? new PendingReply(replyAttention, java.util.UUID.randomUUID().toString(), draft) : null;
-        String grant = receivedPath == null && actionAttention == null && reply == null ? attempt.trustedSession() : null;
+        boolean trustEligible = actionAttention == null || "question".equals(nativeAction);
+        String grant = receivedPath == null && trustEligible && reply == null ? attempt.trustedSession() : null;
         if (grant != null && !grant.equals(unlockedGrant)) {
             unlockTrust(attempt, grant);
             return;
@@ -1961,10 +1962,9 @@ public final class ControlActivity extends ComponentActivity {
         network.execute(() -> {
             try {
                 if (receivedPath != null) attempt.pasteReceived(terminal.id(), receivedPath);
-                else if (actionAttention != null) attempt.sendActionInput(terminal.id(), actionAttention, value);
                 else if (reply == null) {
                     if (grant != null && !grant.equals(unlockedGrant)) throw new TerminalClient.Rejected("Session locked.");
-                    attempt.send(terminal.id(), value, grant);
+                    attempt.send(terminal.id(), value, actionAttention, grant);
                 }
                 else attempt.reply(terminal.id(), reply.attention(), reply.id(), value);
                 runOnUiThread(() -> {
