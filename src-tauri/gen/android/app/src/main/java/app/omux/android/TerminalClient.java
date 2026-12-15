@@ -50,6 +50,9 @@ final class TerminalClient implements Closeable {
     private static final String CONFIRMATION_LABEL = "EXPORTER-omux-pairing-confirmation-v2";
     private byte[] proof;
     private String pairingCode;
+    private volatile String trustedSession;
+    String trustedSession() { return trustedSession; }
+
     private boolean viewOnly = true;
     private InputStream input;
     private OutputStream output;
@@ -175,7 +178,12 @@ final class TerminalClient implements Closeable {
     }
 
     List<Integer> previewPorts() throws IOException, JSONException {
-        var ports = request("list", null, null).optJSONArray("previewPorts");
+        var response = request("list", null, null);
+        // Mac build 209 only includes preview grants in the dedicated response.
+        if (!response.has("previewPorts") && response.optBoolean("supportsReview", false)) {
+            response = request("previewList", null, null);
+        }
+        var ports = response.optJSONArray("previewPorts");
         var result = new ArrayList<Integer>();
         if (ports != null) {
             for (int index = 0; index < ports.length(); index++) {
@@ -194,8 +202,26 @@ final class TerminalClient implements Closeable {
     InputStream previewInput() { return input; }
     OutputStream previewOutput() { return output; }
 
+    private volatile boolean supportsReview;
+
+    JSONObject review(String terminal, String kind) throws IOException, JSONException {
+        if (!supportsReview) throw new IOException("Update Omux on your Mac and reconnect to view shared reviews.");
+        return request("reviewSnapshot", terminal, null, null, null, null, 0,
+                new JSONObject().put("reviewKind", kind));
+    }
+
+    void propose(String terminal, String snapshot, String kind, String draft) throws IOException, JSONException {
+        byte[] data = draft.getBytes(StandardCharsets.UTF_8);
+        if (isViewOnly() || data.length == 0 || data.length > 16000) throw new Rejected("Use a writable device and a draft under 16 KB.");
+        JSONObject reply = request("reviewProposal", terminal, Base64.getEncoder().encodeToString(data),
+                null, snapshot, null, 0, new JSONObject().put("reviewKind", kind));
+        if (!reply.optBoolean("accepted")) throw new Rejected("Refresh Changes and try again.");
+    }
+
     List<Terminal> sessions() throws IOException, JSONException {
-        return decodeSessions(request("list", null, null).getJSONArray("sessions"));
+        JSONObject response = request("list", null, null);
+        supportsReview = response.optBoolean("supportsReview", false);
+        return decodeSessions(response.getJSONArray("sessions"));
     }
 
     static List<Terminal> decodeSessions(JSONArray items) throws JSONException {
@@ -233,12 +259,14 @@ final class TerminalClient implements Closeable {
         if (!reply.optBoolean("accepted")) throw new Rejected("Couldn’t paste the saved path.");
     }
 
-    void send(String id, String value) throws IOException, JSONException {
+    void send(String id, String value, String grant) throws IOException, JSONException {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > 65_536) {
             throw new Rejected("Terminal input must be between 1 and 65,536 bytes.");
         }
-        request("input", id, Base64.getEncoder().encodeToString(bytes));
+        if (grant != null && !grant.equals(trustedSession)) throw new Rejected("Trust changed. Retry.");
+        request("input", id, Base64.getEncoder().encodeToString(bytes), null, null, null, 0,
+                new JSONObject().put("trustedSession", grant));
     }
 
     String attach(String terminal, String name, InputStream file, int limitMB, java.util.function.IntConsumer progress) throws IOException, JSONException {
@@ -338,17 +366,40 @@ final class TerminalClient implements Closeable {
         output.write((request + "\n").getBytes(StandardCharsets.UTF_8));
         output.flush();
 
+        int previous = socket.getSoTimeout();
+        int timeout = responseTimeout(operation, previous);
+        if (timeout != previous) socket.setSoTimeout(timeout);
+        ByteArrayOutputStream frame;
+        try {
+            frame = readFrame();
+        } finally {
+            if (timeout != previous && !socket.isClosed()) socket.setSoTimeout(previous);
+        }
+
+        JSONObject reply = new JSONObject(new String(frame.toByteArray(), StandardCharsets.UTF_8));
+        if (!id.equalsIgnoreCase(reply.getString("id"))) throw new IOException("Unexpected reply");
+        if (reply.has("error")) throw new Rejected(reply.getString("error"));
+        if ("list".equals(operation)) trustedSession = reply.optString("trustedSession", null);
+        return reply;
+    }
+
+    static int responseTimeout(String operation, int current) {
+        // Allow time for a person to review a single action. Never replay it.
+        return switch (operation) {
+            case "input", "reply", "commandPermission", "attachmentStart", "pasteReceived" ->
+                    Math.max(current, 120_000);
+            default -> current;
+        };
+    }
+
+    private ByteArrayOutputStream readFrame() throws IOException {
         ByteArrayOutputStream frame = new ByteArrayOutputStream();
         for (int value; (value = input.read()) != '\n'; ) {
             if (value == -1) throw new EOFException();
             if (frame.size() == FRAME_LIMIT) throw new IOException("Reply too large");
             frame.write(value);
         }
-
-        JSONObject reply = new JSONObject(new String(frame.toByteArray(), StandardCharsets.UTF_8));
-        if (!id.equalsIgnoreCase(reply.getString("id"))) throw new IOException("Unexpected reply");
-        if (reply.has("error")) throw new Rejected(reply.getString("error"));
-        return reply;
+        return frame;
     }
 
     @Override
@@ -363,7 +414,9 @@ final class TerminalClient implements Closeable {
 
     static final class Rejected extends IOException {
         Rejected(String message) {
-            super(message);
+            super("Desktop approval denied or expired.".equals(message)
+                    ? "Action denied or expired. Check the approval prompt on your unlocked Mac when you retry."
+                    : message);
         }
     }
 }

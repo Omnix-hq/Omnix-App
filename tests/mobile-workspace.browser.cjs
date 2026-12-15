@@ -343,6 +343,19 @@ async function checkLogin(browser) {
     await page.locator('form').evaluate(form=>form.replaceChildren());
     await omux.waitFor({state:'detached'});
     console.log('login shortcut passed');
+
+    // Login can navigate in the same document. A second injection must not leave
+    // the app on the hosted web layout or create a second mobile shell.
+    const install = 'installOmnixDesktop(' + JSON.stringify(css) +
+      ', icons, mobileViews, desktopSettingsView, desktopData,' + transport.toString() +
+      ', () => {}, "", "android", "/.well-known/omnix-control", mobileResume, "0.2.0");';
+    await page.addScriptTag({content:assets+'\n'+install});
+    await page.evaluate(()=>history.replaceState({}, '', '/chat'));
+    await page.addScriptTag({content:install});
+    await page.locator('#omnix-desktop .phone .control-link').waitFor();
+    assert.equal(await page.locator('#omnix-desktop').count(),1);
+    assert.equal(await page.locator('.control-link').innerText(),'Omux');
+    console.log('same-document sign-in and Omux shortcut passed');
   } finally { await page.close(); }
 }
 

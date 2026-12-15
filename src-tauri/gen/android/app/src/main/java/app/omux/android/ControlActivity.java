@@ -191,6 +191,42 @@ public final class ControlActivity extends ComponentActivity {
     private boolean active;
     private boolean refreshing;
     private boolean sending;
+    private volatile String unlockedGrant;
+    private android.os.CancellationSignal verifying;
+
+    private void unlockTrust(TerminalClient source, String grant) {
+        if (!active || verifying != null) return;
+        if (Build.VERSION.SDK_INT < 30 || getSystemService(android.hardware.biometrics.BiometricManager.class)
+                .canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG) != 0) {
+            showInputStatus("Strong biometrics unavailable. End trust on the desktop to use Strict Mode.");
+            return;
+        }
+        android.os.CancellationSignal signal = new android.os.CancellationSignal();
+        verifying = signal;
+        new android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle("Unlock trusted terminal input")
+                .setSubtitle("This phone can run commands on your desktop.")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButton("Cancel", getMainExecutor(), (dialog, which) -> {
+                    if (verifying == signal) verifying = null;
+                }).build().authenticate(signal, getMainExecutor(),
+                    new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        @Override public void onAuthenticationSucceeded(
+                                android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
+                            if (verifying != signal) return;
+                            verifying = null;
+                            if (!active || source != client || !grant.equals(source.trustedSession())) return;
+                            unlockedGrant = grant;
+                            updateTerminal(null);
+                            showInputStatus("Unlocked. Tap again to send.");
+                        }
+                        @Override public void onAuthenticationError(int code, CharSequence reason) {
+                            if (verifying != signal) return;
+                            verifying = null;
+                            showInputStatus("Locked. Verify again to send.");
+                        }
+                    });
+    }
     static final String CHOOSE_ATTACHMENT_TERMINAL = "app.omux.android.CHOOSE_ATTACHMENT_TERMINAL";
     private Uri sharedAttachment;
     private DraftKey attachmentTarget;
@@ -368,7 +404,7 @@ public final class ControlActivity extends ComponentActivity {
         pushRenewed = false;
         renewPushIfNeeded();
         if (connected) scheduleRefresh(0);
-        else if (client == null && panel == Panel.DEVICES && remembered
+        else if (client == null && panel == Panel.DEVICES && remembered && connectionError == null
                 && isCurrentPairing(savedPairingLink) && !needsLocalNetworkPermission()) {
             pairingLink = savedPairingLink;
             connect();
@@ -380,6 +416,9 @@ public final class ControlActivity extends ComponentActivity {
     @Override
     protected void onStop() {
         active = false;
+        unlockedGrant = null;
+        if (verifying != null) verifying.cancel();
+        verifying = null;
         handler.removeCallbacks(refresh);
         handler.removeCallbacks(discover);
         super.onStop();
@@ -388,6 +427,7 @@ public final class ControlActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         if (isFinishing() && currentLaunch != null) workspaceLaunch.compareAndSet(currentLaunch, null);
+        unlockedGrant = null;
         if (client != null) client.close();
         client = null;
         handler.removeCallbacksAndMessages(null);
@@ -867,19 +907,19 @@ public final class ControlActivity extends ComponentActivity {
             place(welcome, help, 16);
             place(form, welcome, 38);
         }
+        Button scan = button("Scan QR code", !saved, () -> {
+            showAddDevice();
+            scan();
+        });
+        Button link = button(remembered ? "Pair again or manage saved Mac" : "Use a pairing link", false, this::showAddDevice);
+        pairingInputs.addAll(List.of(scan, link));
+        place(form, scan, 28);
+        place(form, link, 10);
         for (OmnixAccount.Mac mac : macs) {
             View row = deviceRow(mac.name(), "Pair with this Mac", this::showAddDevice);
             pairingInputs.add(row);
             place(form, row, 12);
         }
-        Button scan = button("Scan QR code", !saved, () -> {
-            showAddDevice();
-            scan();
-        });
-        Button link = button(remembered ? "Pairing link and saved Mac" : "Use a pairing link", false, this::showAddDevice);
-        pairingInputs.addAll(List.of(scan, link));
-        place(form, scan, 28);
-        place(form, link, 10);
         if (remembered && !saved) {
             place(form, label("Update Omux on your computer, then pair it again.", 14, colors.secondary()), 12);
         }
@@ -1122,13 +1162,17 @@ public final class ControlActivity extends ComponentActivity {
                     if (index + 1 < candidates.size()) {
                         connectCandidate(candidates, index + 1, remember, selectedDevice);
                     } else {
-                        disconnect(pairingCode != null
-                                ? "Pairing didn’t finish. Create a new invitation in Mobile Access and try again."
-                                : "Couldn’t connect to your computer. Keep Mobile Access open and use the same Wi-Fi or Tailscale.");
+                        disconnect(pairingFailure(candidates.get(index).invitation(), pairingCode != null));
                     }
                 });
             }
         });
+    }
+
+    static String pairingFailure(boolean invitation, boolean codeShown) {
+        if (codeShown) return "Pairing didn’t finish. Create a new invitation in Mobile Access and try again.";
+        if (invitation) return "Check your network and use a fresh invitation from Mobile Access. Invitations expire after two minutes.";
+        return "Check Mobile Access and use the same Wi-Fi or Tailscale. If this phone isn’t listed on your Mac, create a new invitation and pair again.";
     }
 
     private void showAccount() {
@@ -1416,6 +1460,7 @@ public final class ControlActivity extends ComponentActivity {
         boolean inPairingForm = !connected && pairingProgress != null;
         closeBrowserPreview();
         handler.removeCallbacks(refresh);
+        unlockedGrant = null;
         if (client != null) client.close();
         client = null;
         connected = false;
@@ -1559,6 +1604,13 @@ public final class ControlActivity extends ComponentActivity {
         spacing.leftMargin = dp(8);
         tabs.addView(inboxTab, spacing);
         place(list, tabs, 16);
+        place(list, reviewPair("GitHub", "Changes"), 12);
+        place(list, button("Omnix", false, () -> {
+            String[] kinds = {"Tasks", "Decisions", "Initiatives"};
+            new AlertDialog.Builder(this).setTitle("Shared from Omnix")
+                    .setItems(kinds, (dialog, index) -> chooseReview(kinds[index]))
+                    .setNegativeButton("Cancel", null).show();
+        }), 6);
         if (sharedAttachment != null) {
             place(list, label("Choose a terminal for the shared file.", 15, colors.text()), 12);
             place(list, button("Cancel attachment", false, () -> {
@@ -1587,6 +1639,12 @@ public final class ControlActivity extends ComponentActivity {
         refreshTerminalRows();
         content.setFocusableInTouchMode(true);
         content.requestFocus();
+    }
+
+    static String sessionPaths(String workspace, String directory) {
+        if (workspace.equals(directory) || workspace.equals(directory + "/") || directory.equals(workspace + "/")
+                || workspace.equals(directory + "\\") || directory.equals(workspace + "\\")) return directory;
+        return workspace + "\nIn " + directory;
     }
 
     private void refreshTerminalRows() {
@@ -1646,8 +1704,7 @@ public final class ControlActivity extends ComponentActivity {
             line.addView(badge);
             row.addView(line);
             if (!item.branch().isBlank()) place(row, label("Branch · " + item.branch(), 13, colors.text()), 4);
-            String paths = item.workspacePath().equals(item.directory()) ? item.directory()
-                    : item.workspacePath() + "\nIn " + item.directory();
+            String paths = sessionPaths(item.workspacePath(), item.directory());
             TextView directory = label(paths, 13, colors.secondary());
             directory.setTypeface(Typeface.MONOSPACE);
             place(row, directory, 4);
@@ -1814,6 +1871,10 @@ public final class ControlActivity extends ComponentActivity {
         }
         if (!running) showInputStatus(terminal == null ? "This terminal is no longer available." : "Shell exited.");
         boolean waitingForReceipt = terminal != null && pendingReplies.containsKey(draftKey(terminal.id()));
+        if (nativeAction.isEmpty() && replyAttention == null && client != null) {
+            String grant = client.trustedSession();
+            send.setText(grant == null ? "Send" : grant.equals(unlockedGrant) ? "Send" : "Unlock");
+        }
         send.setEnabled(canWrite(terminal) && running && !sending && promptAvailable && !waitingForReceipt);
         input.setEnabled(canWrite(terminal) && running && promptAvailable && !waitingForReceipt);
         expandInput.setEnabled(input.isEnabled());
@@ -1892,6 +1953,11 @@ public final class ControlActivity extends ComponentActivity {
         if (!nativeAction.isEmpty() && actionAttention == null) return;
         PendingReply reply = actionAttention == null && replyAttention != null && value.endsWith("\r")
                 ? new PendingReply(replyAttention, java.util.UUID.randomUUID().toString(), draft) : null;
+        String grant = receivedPath == null && actionAttention == null && reply == null ? attempt.trustedSession() : null;
+        if (grant != null && !grant.equals(unlockedGrant)) {
+            unlockTrust(attempt, grant);
+            return;
+        }
         if (reply != null) pendingReplies.put(key, reply);
         sending = true;
         showInputStatus(null);
@@ -1900,7 +1966,10 @@ public final class ControlActivity extends ComponentActivity {
             try {
                 if (receivedPath != null) attempt.pasteReceived(terminal.id(), receivedPath);
                 else if (actionAttention != null) attempt.sendActionInput(terminal.id(), actionAttention, value);
-                else if (reply == null) attempt.send(terminal.id(), value);
+                else if (reply == null) {
+                    if (grant != null && !grant.equals(unlockedGrant)) throw new TerminalClient.Rejected("Session locked.");
+                    attempt.send(terminal.id(), value, grant);
+                }
                 else attempt.reply(terminal.id(), reply.attention(), reply.id(), value);
                 runOnUiThread(() -> {
                     if (reply != null) pendingReplies.remove(key, reply);
@@ -2270,6 +2339,218 @@ public final class ControlActivity extends ComponentActivity {
                     else if (terminalId.equals(currentId)) showInputStatus("This terminal can’t accept the command right now.");
                 })
                 .show();
+    }
+
+    LinearLayout reviewPair(String left, String right) {
+        LinearLayout row = new LinearLayout(this);
+        row.addView(button(left, false, () -> chooseReview(left)), new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
+        second.leftMargin = dp(8);
+        row.addView(button(right, false, () -> chooseReview(right)), second);
+        return row;
+    }
+
+    private void chooseReview(String kind) {
+        var options = new java.util.ArrayList<>(terminals);
+        var picker = new AlertDialog.Builder(this).setTitle(kind + " · Workspace").setNegativeButton("Cancel", null);
+        if (options.isEmpty()) picker.setMessage("Open a workspace on your computer first.");
+        else if (options.size() == 1) { openReview(kind, options.get(0)); return; }
+        else picker.setItems(options.stream().map(t -> t.title() + "\n" + t.workspacePath())
+                .toArray(String[]::new), (dialog, i) -> openReview(kind, options.get(i)));
+        picker.show();
+    }
+
+    private void openReview(String kind, TerminalClient.Terminal terminal) {
+        var attempt = client;
+        if (attempt == null || !connected) return;
+        LinearLayout body = column();
+        body.setPadding(dp(16), dp(8), dp(16), dp(12));
+        TextView status = label("Loading shared snapshot…", 15, colors.secondary());
+        body.addView(status);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(colors.surface());
+        scroll.addView(body);
+        var dialog = new AlertDialog.Builder(this).setTitle(kind + " · " + terminal.title()).setView(scroll)
+                .setNegativeButton("Close", null).setPositiveButton("Refresh", (d, i) -> openReview(kind, terminal)).show();
+        network.execute(() -> {
+            try {
+                var response = attempt.review(terminal.id(), kind);
+                var rows = response.getJSONArray("reviewRows");
+                runOnUiThread(() -> {
+                    if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
+                    if (attempt != client || !connected) { dialog.dismiss(); return; }
+                    status.setText("Shared snapshot  ·  " + terminal.workspacePath());
+                    if ("Changes".equals(kind)) {
+                        var row = rows.optJSONArray(0);
+                        if (row == null) { status.setText("No shared changes."); return; }
+                        place(body, heading(row.optString(0) + "  " + row.optString(2), 17), 10);
+                        if (!attempt.isViewOnly() && response.has("reviewID")) {
+                            var actions = new LinearLayout(this);
+                            for (String target : new String[]{"Commit", "PR"}) {
+                                actions.addView(button(target + " draft", false, () -> composeProposal(
+                                        attempt, terminal.id(), response.optString("reviewID"), target)),
+                                        new LinearLayout.LayoutParams(0, -2, 1));
+                            }
+                            place(body, actions, 8);
+                        }
+                        renderPatch(body, row.optString(1));
+                    } else {
+                        for (int i = 0; i < rows.length(); i++) {
+                            var row = rows.optJSONArray(i);
+                            if (row == null) continue;
+                            android.net.Uri uri = android.net.Uri.parse(row.optString(0));
+                            if (!allowedReviewLink(kind, uri)) continue;
+                            if (i == 0 && "GitHub".equals(kind)) {
+                                var repo = uri.getPathSegments();
+                                var all = new android.net.Uri.Builder().scheme("https").authority("github.com")
+                                        .appendPath(repo.get(0)).appendPath(repo.get(1)).appendPath("issues")
+                                        .appendQueryParameter("q", "is:issue").build();
+                                place(body, button("All repository issues ↗", true, () -> {
+                                    try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, all)); }
+                                    catch (android.content.ActivityNotFoundException e) { status.setText("Install a browser to open GitHub."); }
+                                }), 10);
+                            }
+                            String title = row.optString(1);
+                            String meta = "GitHub".equals(kind) ? "#" + uri.getLastPathSegment() + " · " + row.optString(2) : kind;
+                            place(body, label(meta, 13, colors.secondary()), 16);
+                            TextView item = label(title, 16, colors.text());
+                            item.setTextIsSelectable(true);
+                            place(body, item, 4);
+                            place(body, button("Open in " + kind, false, () -> {
+                                try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, uri)); }
+                                catch (android.content.ActivityNotFoundException e) { status.setText("Install a browser to open this link."); }
+                            }), 8);
+                            divider(body);
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (!dialog.isShowing() || isDestroyed()) return;
+                    status.setText(reviewError(kind, e.getMessage()));
+                });
+            }
+        });
+    }
+
+    static String reviewError(String kind, String message) {
+        if (message == null) return "Reconnect to your Mac and try again.";
+        // Older hosts send one instruction for every missing or expired snapshot.
+        if (!"On your Mac open GitHub or Changes in this workspace and choose Share with phone.".equals(message))
+            return message;
+        String step = switch (kind) {
+            case "Tasks", "Decisions", "Initiatives" -> "open Omnix → " + kind + " and select your Omnix workspace";
+            case "Changes" -> "open Changes and select a diff";
+            default -> "open GitHub and load issues";
+        };
+        return "No current " + kind + " snapshot. On your Mac, select this workspace, " + step
+                + ", then choose Share with phone. Tap Refresh here.";
+    }
+
+    static boolean allowedReviewLink(String kind, android.net.Uri uri) {
+        if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1
+                || uri.getHost() == null || uri.getPath() == null) return false;
+        return switch (kind) {
+            case "GitHub" -> "github.com".equals(uri.getHost()) && uri.getPath().matches("/[^/]+/[^/]+/issues/[0-9]+");
+            case "Tasks", "Decisions", "Initiatives" ->
+                    "www.omni-x.co.in".equals(uri.getEncodedAuthority()) && uri.getFragment() == null
+                    && ("/" + kind.toLowerCase(java.util.Locale.ROOT)).equals(uri.getEncodedPath())
+                    && uri.getEncodedQuery() != null
+                    && uri.getEncodedQuery().matches("id=[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}");
+            default -> false;
+        };
+    }
+
+    private void composeProposal(TerminalClient attempt, String terminal, String snapshot, String kind) {
+        LinearLayout form = column();
+        form.setPadding(dp(18), dp(10), dp(18), dp(12));
+        form.setBackgroundColor(colors.surface());
+        EditText title = field("Title", false);
+        EditText description = field("Description", false);
+        description.setSingleLine(false);
+        description.setMinLines(3);
+        description.setMaxLines(6);
+        description.setGravity(Gravity.TOP);
+        form.addView(title);
+        place(form, description, 10);
+        var status = label("Review and confirm on your Mac. Sending a draft does not publish it.", 14, colors.secondary());
+        place(form, status, 10);
+        var dialog = new AlertDialog.Builder(this).setTitle(kind + " draft").setView(form)
+                .setNegativeButton("Close", null).setPositiveButton("Send draft", null).show();
+        var send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        send.setOnClickListener(v -> {
+            String summary = title.getText().toString().trim();
+            if (summary.isEmpty() || summary.length() > 200) { title.setError("Enter 1–200 characters"); return; }
+            String text = summary + "\n" + description.getText();
+            send.setEnabled(false);
+            title.setEnabled(false);
+            description.setEnabled(false);
+            network.execute(() -> {
+                try {
+                    if (attempt != client) throw new java.io.IOException("Reconnect first.");
+                    attempt.propose(terminal, snapshot, kind, text);
+                    runOnUiThread(() -> status.setText("Sent. On Mac choose Changes → "
+                            + ("PR".equals(kind) ? "Draft PR" : "Commit") + " → Import phone draft."));
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        status.setText(e.getMessage());
+                        send.setEnabled(true);
+                        title.setEnabled(true);
+                        description.setEnabled(true);
+                    });
+                }
+            });
+        });
+    }
+
+    void renderPatch(LinearLayout body, String patch) {
+        String[] lines = patch.split("\n", -1);
+        LinearLayout page = column();
+        place(body, page, 8);
+        renderPatchPage(page, lines, 0);
+        place(body, button("Copy diff", false, () -> getSystemService(ClipboardManager.class)
+                .setPrimaryClip(ClipData.newPlainText("Git diff", patch))), 12);
+    }
+
+    private void renderPatchPage(LinearLayout body, String[] lines, int first) {
+        body.removeAllViews();
+        int end = Math.min(first + 100, lines.length);
+        if (lines.length > 100) {
+            var pager = new LinearLayout(this);
+            Button before = button("Previous", false, () -> renderPatchPage(body, lines, first - 100));
+            Button after = button("Next", false, () -> renderPatchPage(body, lines, end));
+            before.setEnabled(first > 0);
+            after.setEnabled(end < lines.length);
+            pager.addView(before);
+            var range = label((first + 1) + "–" + end + " / " + lines.length, 13, colors.text());
+            range.setGravity(Gravity.CENTER);
+            pager.addView(range, new LinearLayout.LayoutParams(0, -1, 1));
+            pager.addView(after);
+            body.addView(pager);
+        }
+        var code = new android.text.SpannableStringBuilder();
+        boolean dark = Color.red(colors.surface()) < 128;
+        int line = first;
+        while (line < end) {
+            String text = lines[line];
+            if (text.length() > 4000) text = text.substring(0, 4000) + "… [copy for full line]";
+            int start = code.length();
+            code.append(String.valueOf(++line)).append("  ").append(text).append("\n");
+            int color = text.startsWith("+") ? (dark ? 0xff80eab1 : 0xff006838)
+                    : text.startsWith("-") ? (dark ? 0xffff9f99 : 0xffae2530)
+                    : text.startsWith("@@") || text.startsWith("diff --git") ? (dark ? 0xff90cafa : 0xff175a9c)
+                    : colors.text();
+            code.setSpan(new android.text.style.ForegroundColorSpan(color), start, code.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        TextView output = label("", 14, colors.text());
+        output.setTypeface(Typeface.MONOSPACE);
+        output.setTextIsSelectable(true);
+        output.setLineSpacing(dp(4), 1);
+        output.setText(code);
+        HorizontalScrollView horizontal = new HorizontalScrollView(this);
+        horizontal.addView(output);
+        place(body, horizontal, 12);
     }
 
     private void choosePreview() {

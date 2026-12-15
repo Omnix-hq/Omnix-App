@@ -1878,7 +1878,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       doc[installed] = true;
       registerShortcuts();
     } else if (location.pathname === '/login') installAuth();
-    if (!asRoute(location.href) && location.pathname !== '/onboarding') return;
+    // A phone can start on /login and reach chat via client-side navigation.
+    // Keep session detection alive even when no workspace can mount yet.
+    if (!phone && !asRoute(location.href) && location.pathname !== '/onboarding') return;
     if (phone) {
       const observer = new MutationObserver(() => {
         if (location.pathname === '/login') checkSession();
@@ -1891,7 +1893,14 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     syncAppUpdate();
     const watchdog = setInterval(checkSession, 1500);
     const chatTimer = phone ? setInterval(() => refreshChat(), 10000) : null;
-    window.addEventListener('pagehide', () => { clearInterval(watchdog); clearInterval(chatTimer); }, { once: true });
+    window.addEventListener('pagehide', event => {
+      if (event.persisted) return;
+      clearInterval(watchdog);
+      clearInterval(chatTimer);
+    });
+    if (phone) window.addEventListener('pageshow', event => {
+      if (event.persisted) checkSession();
+    });
     window.addEventListener('popstate', () => {
       if (!host) return;
       if (phone) mobileDepth = history.state?.omnixMobileDepth || 0;

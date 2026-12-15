@@ -35,7 +35,7 @@ public class WorkspaceMobileTest {
             var terminal = client.sessions().get(0);
             assertEquals("Demo", terminal.title());
             assertEquals("Windows terminal", client.screen(terminal.id()).text());
-            client.send(terminal.id(), "demo");
+            client.send(terminal.id(), "demo", null);
             var receipt = client.upload(terminal.id(), "photo.jpg", "", "keepBoth", false,
                     new java.io.ByteArrayInputStream(new byte[]{1,2,3}), 64, bytes -> {});
             assertTrue(receipt.path().endsWith("photo.jpg"));
