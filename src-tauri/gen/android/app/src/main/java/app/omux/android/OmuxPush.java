@@ -15,7 +15,6 @@ import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 import in.co.omnix.workspace.R;
 
@@ -26,7 +25,6 @@ public final class OmuxPush extends FirebaseMessagingService {
     static final String TERMINAL = "terminal";
     static final String EVENT = "event";
     private static final String CHANNEL = "omux-push";
-    private static final Pattern UUID = Pattern.compile("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}");
 
     static SharedPreferences settings(Context context) {
         return context.getSharedPreferences("omux-push", Context.MODE_PRIVATE);
@@ -91,25 +89,15 @@ public final class OmuxPush extends FirebaseMessagingService {
 
     @Override public void onMessageReceived(RemoteMessage message) {
         var data = message.getData();
-        String owner = data.get(OWNER);
-        String device = data.get(DEVICE);
-        String terminal = data.get(TERMINAL);
-        String event = data.get(EVENT);
-        String status = data.get("status");
-        if (!validID(owner) || !validID(device) || !validID(terminal) || !validID(event) || status == null
-                || !enabled(this, owner) || AttentionWatch.isWatching(device.toLowerCase(java.util.Locale.ROOT))) return;
-        String title = switch (status) {
-            case "blocked" -> switch (data.getOrDefault("codexAction", "")) {
-                case "question" -> "Codex has a question";
-                case "permission" -> "Codex needs permission";
-                case "auth" -> "Codex needs sign-in";
-                default -> "A Mac terminal needs input";
-            };
-            case "done" -> "A Mac terminal finished";
-            case "error" -> "A Mac terminal reported an error";
-            default -> null;
-        };
-        if (title == null) return;
+        PushRegistration.IncomingPush incoming = new PushRegistration(storage(this))
+                .acceptIncoming(data, AttentionWatch::isWatching);
+        if (incoming == null) return;
+        String owner = incoming.owner();
+        String device = incoming.device();
+        String terminal = incoming.terminal();
+        String event = incoming.event();
+        String status = incoming.status();
+        String title = incoming.title();
         String detail = TerminalNotifications.reason(status, data.getOrDefault("codexAction", ""), false);
         TerminalNotifications.remember(this, owner, java.util.List.of(new TerminalNotifications.Event(
                 event, device, terminal, "", detail, System.currentTimeMillis(), false)));
@@ -135,9 +123,5 @@ public final class OmuxPush extends FirebaseMessagingService {
         }
         notification.addAction(TerminalNotificationActions.markRead(this, owner, event));
         TerminalNotifications.postIfUnread(this, owner, event, 1, notification.build());
-    }
-
-    private static boolean validID(String value) {
-        return value != null && UUID.matcher(value).matches();
     }
 }

@@ -2,6 +2,8 @@ package app.omux.android;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -19,6 +21,10 @@ import java.util.Set;
 public final class PushRegistrationTest {
     private static final String ACCOUNT_A = "11111111-1111-1111-1111-111111111111";
     private static final String ACCOUNT_B = "22222222-2222-2222-2222-222222222222";
+    private static final String DEVICE_ID = "33333333-3333-3333-3333-333333333333";
+    private static final String TERMINAL_ID = "44444444-4444-4444-4444-444444444444";
+    private static final String EVENT_A = "55555555-5555-5555-5555-555555555555";
+    private static final String EVENT_B = "66666666-6666-6666-6666-666666666666";
 
     private static final class MemoryStorage implements PushRegistration.Storage {
         private final Map<String, Object> values = new HashMap<>();
@@ -215,7 +221,7 @@ public final class PushRegistrationTest {
             this.push = new PushRegistration(PushStorage.from(preferences), () -> token, endpoint, () -> now);
         }
 
-        void registerAccount(String account) {
+        void registerAccount(String account) throws Exception {
             push.register(account);
         }
 
@@ -224,9 +230,15 @@ public final class PushRegistrationTest {
             push.onNewToken(token);
         }
 
-        void signOut() {
+        void signOut() throws Exception {
             String token = push.disable();
             push.unregister(token, ACCOUNT_A);
+        }
+
+        PushRegistration.IncomingPush deliverEvent(Map<String, String> data, boolean watchingDevice) {
+            // Re-reads from production PushStorage just like OmuxPush.onMessageReceived.
+            return new PushRegistration(PushStorage.from(preferences))
+                    .acceptIncoming(data, ignored -> watchingDevice);
         }
 
         boolean isEnabled(String account) {
@@ -397,5 +409,67 @@ public final class PushRegistrationTest {
         assertTrue(harness.isEnabled(ACCOUNT_B));
         assertFalse(harness.isEnabled(ACCOUNT_A));
         assertEquals(new Call("register", "synthetic-fcm-token-1", ACCOUNT_B), harness.calls.get(2));
+    }
+
+    private static Map<String, String> syntheticEvent(String owner, String eventId, String status) {
+        Map<String, String> data = new HashMap<>();
+        data.put("owner", owner);
+        data.put("device", DEVICE_ID);
+        data.put("terminal", TERMINAL_ID);
+        data.put("event", eventId);
+        data.put("status", status);
+        return data;
+    }
+
+    @Test
+    public void delayedEventsThroughNotificationFilterOnlyAcceptTheOptedInAccountAfterSwitch() throws Exception {
+        AndroidHarness harness = new AndroidHarness();
+        Map<String, String> eventForA = syntheticEvent(ACCOUNT_A, EVENT_A, "done");
+        Map<String, String> eventForB = syntheticEvent(ACCOUNT_B, EVENT_B, "done");
+
+        // Account A opts in: only A's event is accepted.
+        harness.registerAccount(ACCOUNT_A);
+        PushRegistration.IncomingPush acceptedA = harness.deliverEvent(eventForA, false);
+        assertNotNull(acceptedA);
+        assertEquals(ACCOUNT_A, acceptedA.owner());
+        assertEquals("A Mac terminal finished", acceptedA.title());
+        assertNull(harness.deliverEvent(eventForB, false));
+
+        // After A signs out and before B opts in: delayed event for A and event for B are both rejected.
+        harness.signOut();
+        assertNull(harness.deliverEvent(eventForA, false));
+        assertNull(harness.deliverEvent(eventForB, false));
+
+        // After B opts in: delayed event for A stays rejected while B's event is accepted.
+        harness.registerAccount(ACCOUNT_B);
+        assertNull(harness.deliverEvent(eventForA, false));
+        PushRegistration.IncomingPush acceptedB = harness.deliverEvent(eventForB, false);
+        assertNotNull(acceptedB);
+        assertEquals(ACCOUNT_B, acceptedB.owner());
+        assertEquals(EVENT_B, acceptedB.event());
+        assertEquals("A Mac terminal finished", acceptedB.title());
+    }
+
+    @Test
+    public void notificationFilterRejectsWatchedDeviceInvalidIdsAndUnknownStatus() throws Exception {
+        AndroidHarness harness = new AndroidHarness();
+        harness.registerAccount(ACCOUNT_B);
+
+        Map<String, String> blocked = syntheticEvent(ACCOUNT_B, EVENT_B, "blocked");
+        blocked.put("codexAction", "question");
+
+        // Actively watching the device suppresses the push.
+        assertNull(harness.deliverEvent(blocked, true));
+
+        // Not watching accepts and maps the codexAction title.
+        PushRegistration.IncomingPush accepted = harness.deliverEvent(blocked, false);
+        assertNotNull(accepted);
+        assertEquals("Codex has a question", accepted.title());
+
+        // Malformed IDs and unknown status are rejected.
+        Map<String, String> badOwner = syntheticEvent("not-a-uuid", EVENT_B, "done");
+        assertNull(harness.deliverEvent(badOwner, false));
+        Map<String, String> badStatus = syntheticEvent(ACCOUNT_B, EVENT_B, "unknown");
+        assertNull(harness.deliverEvent(badStatus, false));
     }
 }

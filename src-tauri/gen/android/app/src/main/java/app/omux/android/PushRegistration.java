@@ -1,12 +1,22 @@
 package app.omux.android;
 
+import java.util.Locale;
+import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 final class PushRegistration {
     static final long DAY = 24 * 60 * 60 * 1000L;
     private static final String OWNER = "owner";
     private static final String TOKEN = "token";
     private static final String UPDATED = "updated";
+    private static final String DEVICE = "device";
+    private static final String TERMINAL = "terminal";
+    private static final String EVENT = "event";
+    private static final Pattern UUID = Pattern.compile("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}");
+
+    record IncomingPush(String owner, String device, String terminal, String event, String status, String title) {}
 
     interface Storage {
         Object get(String key);
@@ -82,6 +92,34 @@ final class PushRegistration {
 
     void onNewToken(String token) {
         if (!token.equals(stored(TOKEN, ""))) storage.remove(UPDATED);
+    }
+
+    IncomingPush acceptIncoming(Map<String, String> data, Predicate<String> isWatching) {
+        if (data == null) return null;
+        String owner = data.get(OWNER);
+        String device = data.get(DEVICE);
+        String terminal = data.get(TERMINAL);
+        String event = data.get(EVENT);
+        String status = data.get("status");
+        if (!validID(owner) || !validID(device) || !validID(terminal) || !validID(event) || status == null
+                || !enabled(owner) || isWatching.test(device.toLowerCase(Locale.ROOT))) return null;
+        String title = switch (status) {
+            case "blocked" -> switch (data.getOrDefault("codexAction", "")) {
+                case "question" -> "Codex has a question";
+                case "permission" -> "Codex needs permission";
+                case "auth" -> "Codex needs sign-in";
+                default -> "A Mac terminal needs input";
+            };
+            case "done" -> "A Mac terminal finished";
+            case "error" -> "A Mac terminal reported an error";
+            default -> null;
+        };
+        if (title == null) return null;
+        return new IncomingPush(owner, device, terminal, event, status, title);
+    }
+
+    private static boolean validID(String value) {
+        return value != null && UUID.matcher(value).matches();
     }
 
     private String stored(String key, String fallback) {
