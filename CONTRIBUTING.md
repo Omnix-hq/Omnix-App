@@ -8,6 +8,18 @@ Help is welcome with documentation, accessibility, testing on different devices,
 - For a new bug, include your app version or commit, OS and device, the affected screen or workflow, steps to reproduce, and the expected and actual behavior. For an Omux connection issue, also include the Mac host version and whether you used a local network or Tailscale.
 - For a feature request, describe the task you're trying to accomplish and where the current workflow falls short. An issue is a good place to discuss substantial UI, API, or cross-platform changes before starting them.
 
+## Triage labels
+
+Use the [repository's current labels](https://github.com/Omnix-hq/Omnix-App/labels) and their exact names when filing or drafting an issue:
+
+1. Choose exactly one kind label for a standalone or child issue: `bug`, `enhancement`, `documentation`, or `accessibility`. A parent issue carries no kind label.
+2. Add `type: testing` when the work is verification. Use `type: tracking` only on a parent issue coordinating subissues.
+3. Add each `area:` label the change touches and a `platform:` label for every platform it must be checked on.
+4. Set `difficulty: beginner-friendly`, `difficulty: moderate`, or `difficulty: hard`, plus `priority: P1`, `priority: P2`, or `priority: P3`.
+5. Use `good first issue` for a contained change with a clear local check, and `help wanted` for work that needs a device or crosses platform boundaries.
+
+See the [open-source issue drafts](docs/open-source-issues.md#topics-and-labels) for worked examples, including when to use a parent issue and subissues.
+
 ## Set up a development checkout
 
 Fork the repository, clone your fork, and create a branch from `main`. Install Node.js with npm, Rust **1.92 or later**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. From the repository root, run the following.
