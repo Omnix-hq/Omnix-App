@@ -827,8 +827,7 @@ public final class ControlActivity extends ComponentActivity {
             var session = accountSession;
             String token = OmuxPush.disable(this);
             network.execute(() -> {
-                if (token.isEmpty()) return;
-                try { account.pushRegistration(session, token, false); } catch (IOException | JSONException ignored) {}
+                try { OmuxPush.unregister(this, account, session, token); } catch (Exception ignored) {}
             });
             if (panel == Panel.NOTIFICATIONS) showNotifications();
             else if (panel == Panel.DEVICES && currentId == null) showTerminals();
@@ -844,8 +843,7 @@ public final class ControlActivity extends ComponentActivity {
         var session = accountSession;
         long now = System.currentTimeMillis();
         if (pushRenewed || pushUpdating || session == null || session.expiresAt() - now <= 60_000
-                || !OmuxPush.configured(this) || !OmuxPush.enabled(this, session.userID())
-                || now - OmuxPush.settings(this).getLong("updated", 0) <= 86_400_000) return;
+                || !OmuxPush.configured(this) || !OmuxPush.due(this, account, session)) return;
         pushRenewed = true;
         enablePush(true);
     }
@@ -1337,7 +1335,6 @@ public final class ControlActivity extends ComponentActivity {
         if (session == null || accountConnecting || pushUpdating) return;
         embedded.stop();
         AttentionWatch.stop(this);
-        String pushToken = OmuxPush.disable(this);
         try {
             account.forget();
         } catch (IOException error) {
@@ -1345,6 +1342,7 @@ public final class ControlActivity extends ComponentActivity {
             showPairing();
             return;
         }
+        String pushToken = OmuxPush.disableForSignOut(this, session.userID());
         accountSession = null;
         clearSharedAttachment();
         pendingReplies.clear();
@@ -1358,9 +1356,7 @@ public final class ControlActivity extends ComponentActivity {
         remembered = false;
         disconnect(null);
         network.execute(() -> {
-            if (!pushToken.isEmpty()) {
-                try { account.pushRegistration(session, pushToken, false); } catch (IOException | JSONException ignored) {}
-            }
+            try { OmuxPush.unregister(this, account, session, pushToken); } catch (Exception ignored) {}
             try { account.revoke(session); } catch (IOException ignored) {}
         });
     }
