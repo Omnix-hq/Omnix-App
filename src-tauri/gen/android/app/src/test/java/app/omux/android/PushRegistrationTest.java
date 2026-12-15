@@ -37,6 +37,10 @@ public final class PushRegistrationTest {
             values.put(key, value);
         }
 
+        @Override public void setLong(String key, long value) {
+            values.put(key, value);
+        }
+
         @Override public void remove(String key) {
             values.remove(key);
         }
@@ -363,9 +367,17 @@ public final class PushRegistrationTest {
 
         push.register(ACCOUNT_A);
         assertEquals(List.of(new Call("register", "synthetic-fcm-token-1", ACCOUNT_A)), calls);
-        // Re-registering migrates "updated" to the String form set() writes.
-        assertEquals(Long.toString(now[0]), preferences.getString("updated", null));
+        // Re-registering preserves Long storage for backward compatibility with getLong().
+        assertEquals(now[0], preferences.getLong("updated", 0L));
         assertFalse(push.due(ACCOUNT_A));
+
+        // Legacy String values are also accepted and normalized back to Long on renewal.
+        preferences.edit().putString("updated", Long.toString(now[0])).apply();
+        assertFalse(push.due(ACCOUNT_A));
+        now[0] += PushRegistration.DAY + 1;
+        assertTrue(push.due(ACCOUNT_A));
+        push.register(ACCOUNT_A);
+        assertEquals(now[0], preferences.getLong("updated", 0L));
     }
 
     @Test

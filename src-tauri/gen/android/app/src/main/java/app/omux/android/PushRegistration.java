@@ -23,6 +23,10 @@ final class PushRegistration {
 
         void set(String key, String value);
 
+        default void setLong(String key, long value) {
+            set(key, Long.toString(value));
+        }
+
         void remove(String key);
     }
 
@@ -73,7 +77,7 @@ final class PushRegistration {
         endpoint.register(token, owner);
         storage.set(OWNER, owner);
         storage.set(TOKEN, token);
-        storage.set(UPDATED, Long.toString(clock.getAsLong()));
+        storage.setLong(UPDATED, clock.getAsLong());
         return token;
     }
 

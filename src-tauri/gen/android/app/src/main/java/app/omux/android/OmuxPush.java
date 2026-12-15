@@ -72,14 +72,24 @@ public final class OmuxPush extends FirebaseMessagingService {
     }
 
     static String disable(Context context) {
-        String token = new PushRegistration(storage(context)).disable();
-        NotificationManager manager = context.getSystemService(NotificationManager.class);
-        for (var notification : manager.getActiveNotifications()) {
-            if (CHANNEL.equals(notification.getNotification().getChannelId())) {
-                manager.cancel(notification.getTag(), notification.getId());
+        synchronized (TerminalNotifications.class) {
+            String token = new PushRegistration(storage(context)).disable();
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            for (var notification : manager.getActiveNotifications()) {
+                if (CHANNEL.equals(notification.getNotification().getChannelId())) {
+                    manager.cancel(notification.getTag(), notification.getId());
+                }
             }
+            return token;
         }
-        return token;
+    }
+
+    static String disableForSignOut(Context context, String owner) {
+        synchronized (TerminalNotifications.class) {
+            String token = disable(context);
+            TerminalNotifications.clear(context, owner);
+            return token;
+        }
     }
 
     @Override public void onNewToken(String token) {
@@ -99,8 +109,10 @@ public final class OmuxPush extends FirebaseMessagingService {
         String status = incoming.status();
         String title = incoming.title();
         String detail = TerminalNotifications.reason(status, data.getOrDefault("codexAction", ""), false);
-        TerminalNotifications.remember(this, owner, java.util.List.of(new TerminalNotifications.Event(
-                event, device, terminal, "", detail, System.currentTimeMillis(), false)));
+        TerminalNotifications.rememberIf(this, owner, java.util.List.of(new TerminalNotifications.Event(
+                event, device, terminal, "", detail, System.currentTimeMillis(), false)),
+                () -> enabled(this, owner));
+        if (!enabled(this, owner)) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) return;
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Mac activity", NotificationManager.IMPORTANCE_HIGH));
@@ -122,6 +134,7 @@ public final class OmuxPush extends FirebaseMessagingService {
                     PendingIntent.getActivity(this, 0, reply, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
         }
         notification.addAction(TerminalNotificationActions.markRead(this, owner, event));
-        TerminalNotifications.postIfUnread(this, owner, event, 1, notification.build());
+        TerminalNotifications.postIfUnread(this, owner, event, 1, notification.build(),
+                () -> enabled(this, owner));
     }
 }

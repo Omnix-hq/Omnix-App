@@ -1130,8 +1130,6 @@ public final class ControlActivity extends ComponentActivity {
         OmnixAccount.Session session = accountSession;
         if (session == null || accountConnecting || pushUpdating) return;
         AttentionWatch.stop(this);
-        TerminalNotifications.clear(this, session.userID());
-        String pushToken = OmuxPush.disable(this);
         try {
             account.forget();
         } catch (IOException error) {
@@ -1139,6 +1137,7 @@ public final class ControlActivity extends ComponentActivity {
             showPairing();
             return;
         }
+        String pushToken = OmuxPush.disableForSignOut(this, session.userID());
         accountSession = null;
         clearSharedAttachment();
         pendingReplies.clear();

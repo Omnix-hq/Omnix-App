@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 final class TerminalNotifications {
     private static final int LIMIT = 100;
@@ -51,7 +52,11 @@ final class TerminalNotifications {
     }
 
     static synchronized boolean remember(Context context, String owner, List<Event> incoming) {
-        if (owner == null || owner.isEmpty() || incoming.isEmpty()) return false;
+        return rememberIf(context, owner, incoming, () -> true);
+    }
+
+    static synchronized boolean rememberIf(Context context, String owner, List<Event> incoming, BooleanSupplier allowed) {
+        if (owner == null || owner.isEmpty() || incoming.isEmpty() || !allowed.getAsBoolean()) return false;
         var events = load(context, owner);
         var deleted = deleted(context, owner);
         boolean changed = false;
@@ -96,7 +101,8 @@ final class TerminalNotifications {
 
     static synchronized void clear(Context context, String owner) {
         if (owner == null || owner.isEmpty()) return;
-        save(context, owner, new LinkedHashMap<>(), new LinkedHashSet<>());
+        // Clear cached notification history while preserving deletion markers.
+        save(context, owner, new LinkedHashMap<>(), null);
     }
 
     static synchronized void delete(Context context, String owner, String id) {
@@ -117,6 +123,12 @@ final class TerminalNotifications {
 
     static synchronized void postIfUnread(Context context, String owner, String id, int notificationID,
                                           Notification notification) {
+        postIfUnread(context, owner, id, notificationID, notification, () -> true);
+    }
+
+    static synchronized void postIfUnread(Context context, String owner, String id, int notificationID,
+                                          Notification notification, BooleanSupplier allowed) {
+        if (!allowed.getAsBoolean()) return;
         Event event = load(context, owner).get(key(id));
         if (event != null && !event.read()) {
             context.getSystemService(NotificationManager.class).notify(id, notificationID, notification);
