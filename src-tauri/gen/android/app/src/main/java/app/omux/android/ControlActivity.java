@@ -97,6 +97,7 @@ public final class ControlActivity extends ComponentActivity {
     private Button inboxTab;
 
     private final java.util.Map<DraftAddress, String> drafts = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> lastSuccessfulReviewAt = new java.util.HashMap<>();
     private String deviceID;
     private String connectingName;
     private record DraftKey(String account, String device, String session) {}
@@ -2359,10 +2360,13 @@ public final class ControlActivity extends ComponentActivity {
     private void openReview(String kind, TerminalClient.Terminal terminal) {
         var attempt = client;
         if (attempt == null || !connected) return;
+        String reviewKey = kind + ":" + terminal.id();
         LinearLayout body = column();
         body.setPadding(dp(16), dp(8), dp(16), dp(12));
         TextView status = label("Loading shared snapshot…", 15, colors.secondary());
         body.addView(status);
+        place(body, label("Refresh checks the latest snapshot shared from your desktop; it doesn’t change your workspace.",
+                13, colors.secondary()), 8);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setBackgroundColor(colors.surface());
         scroll.addView(body);
@@ -2375,10 +2379,13 @@ public final class ControlActivity extends ComponentActivity {
                 runOnUiThread(() -> {
                     if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
                     if (attempt != client || !connected) { dialog.dismiss(); return; }
-                    status.setText("Shared snapshot  ·  " + terminal.workspacePath());
+                    long checkedAt = System.currentTimeMillis();
+                    lastSuccessfulReviewAt.put(reviewKey, checkedAt);
+                    status.setText(reviewSuccess(terminal.workspacePath(), checkedAt));
                     if ("Changes".equals(kind)) {
                         var row = rows.optJSONArray(0);
-                        if (row == null) { status.setText("No shared changes."); return; }
+                        if (row == null) { status.setText(reviewSuccess(terminal.workspacePath(), checkedAt)
+                                + "\nNo shared changes."); return; }
                         place(body, heading(row.optString(0) + "  " + row.optString(2), 17), 10);
                         if (!attempt.isViewOnly() && response.has("reviewID")) {
                             var actions = new LinearLayout(this);
@@ -2423,24 +2430,51 @@ public final class ControlActivity extends ComponentActivity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (!dialog.isShowing() || isDestroyed()) return;
-                    status.setText(reviewError(kind, e.getMessage()));
+                    String message = e.getMessage();
+                    if (e instanceof java.io.EOFException || e instanceof SocketTimeoutException
+                            || e instanceof java.net.SocketException) {
+                        message = "Desktop unavailable";
+                    }
+                    status.setText(reviewError(kind, message, lastSuccessfulReviewAt.get(reviewKey)));
                 });
             }
         });
     }
 
     static String reviewError(String kind, String message) {
-        if (message == null) return "Reconnect to your Mac and try again.";
-        // Older hosts send one instruction for every missing or expired snapshot.
-        if (!"On your Mac open GitHub or Changes in this workspace and choose Share with phone.".equals(message))
-            return message;
-        String step = switch (kind) {
-            case "Tasks", "Decisions", "Initiatives" -> "open Omnix → " + kind + " and select your Omnix workspace";
-            case "Changes" -> "open Changes and select a diff";
-            default -> "open GitHub and load issues";
-        };
-        return "No current " + kind + " snapshot. On your Mac, select this workspace, " + step
-                + ", then choose Share with phone. Tap Refresh here.";
+        return reviewError(kind, message, null);
+    }
+
+    static String reviewError(String kind, String message, Long lastSuccessfulAt) {
+        String hint;
+        if (message == null || "Disconnected".equals(message) || "Terminal unavailable".equals(message)
+                || "Desktop unavailable".equals(message)) {
+            hint = "Desktop unavailable. Reconnect to your Mac, then tap Refresh to check the latest shared snapshot.";
+        } else if ("On your Mac open GitHub or Changes in this workspace and choose Share with phone.".equals(message)) {
+            String step = switch (kind) {
+                case "Tasks", "Decisions", "Initiatives" -> "open Omnix → " + kind + " and select your Omnix workspace";
+                case "Changes" -> "open Changes and select a diff";
+                default -> "open GitHub and load issues";
+            };
+            hint = "No current " + kind + " snapshot. A new desktop share is needed the first time and again after "
+                    + "the previous share expires. On your Mac, select this workspace, " + step
+                    + ", then choose Share with phone. Tap Refresh here to check the new share.";
+        } else {
+            hint = message;
+        }
+        if (lastSuccessfulAt != null) {
+            hint += "\nLast successful refresh: " + reviewTimestamp(lastSuccessfulAt);
+        }
+        return hint;
+    }
+
+    static String reviewSuccess(String workspacePath, long checkedAt) {
+        return "Last successful refresh: " + reviewTimestamp(checkedAt) + "  ·  " + workspacePath;
+    }
+
+    static String reviewTimestamp(long timestamp) {
+        return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                .format(new java.util.Date(timestamp));
     }
 
     static boolean allowedReviewLink(String kind, android.net.Uri uri) {
