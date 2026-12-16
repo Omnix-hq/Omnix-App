@@ -259,13 +259,13 @@ final class TerminalClient implements Closeable {
         if (!reply.optBoolean("accepted")) throw new Rejected("Couldn’t paste the saved path.");
     }
 
-    void send(String id, String value, String grant) throws IOException, JSONException {
+    void send(String id, String value, String attention, String grant) throws IOException, JSONException {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > 65_536) {
             throw new Rejected("Terminal input must be between 1 and 65,536 bytes.");
         }
         if (grant != null && !grant.equals(trustedSession)) throw new Rejected("Trust changed. Retry.");
-        request("input", id, Base64.getEncoder().encodeToString(bytes), null, null, null, 0,
+        request("input", id, Base64.getEncoder().encodeToString(bytes), attention, null, null, 0,
                 new JSONObject().put("trustedSession", grant));
     }
 
@@ -313,12 +313,6 @@ final class TerminalClient implements Closeable {
 
     private JSONObject request(String operation, String sessionId, String bytes) throws IOException, JSONException {
         return request(operation, sessionId, bytes, null, null);
-    }
-
-    void sendActionInput(String terminal, String attention, String value) throws IOException, JSONException {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length == 0 || bytes.length > 65_536) throw new Rejected("Enter up to 64 KiB.");
-        request("input", terminal, Base64.getEncoder().encodeToString(bytes), attention, null);
     }
 
     void decideCommandPermission(Terminal terminal, boolean approve) throws IOException, JSONException {
