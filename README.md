@@ -25,7 +25,7 @@ Omnix gives engineering teams one workspace for technical documents, discussions
 
 On a compatible Mac preview, open **GitHub** or **Changes**, review the selected results and choose **Share with phone**. All currently paired devices with access to that workspace can read this snapshot for ten minutes. Stop sharing prevents new reads. It does not erase copies.
 
-On Android, choose **Omux → Sessions → GitHub, Changes or Omnix**, then select the Omux workspace. For Omnix, choose Tasks, Decisions or Initiatives after sharing that list from Mac. Open a result to follow its original link. Diffs use 100-line pages. Copy diff includes the shared text, including lines shortened on screen. To see newer results, share again from Mac and tap **Refresh**.
+On Android, choose **Omux → Sessions → GitHub, Changes or Omnix**, then select the Omux workspace. For Omnix, choose Tasks, Decisions or Initiatives after sharing that list from Mac. Open a result to follow its original link. Diffs use 100-line pages. Copy diff includes the shared text, including lines shortened on screen. **Refresh** checks the latest snapshot the desktop shared; it does not create a share or edit your workspace. To see newer results, share again from Mac and tap **Refresh**. The first share and each expired share need a new desktop share. If the Mac is unavailable, reconnect and retry; Android keeps the time of the last successful refresh when a later attempt fails.
 
 A writable pairing can send a **Commit draft** or **PR draft** from Changes. In Mac **Changes → Commit** or **Draft PR**, choose **Import phone draft** before the share expires. Review and confirm on the Mac. Sharing a new diff replaces the previous drafts. Phone drafts cannot run commands or publish code.
 

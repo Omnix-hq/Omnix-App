@@ -36,9 +36,22 @@ public class ReviewMobileTest {
         for (String kind : new String[]{"GitHub", "Tasks", "Changes", "Decisions", "Initiatives"}) {
             String hint = ControlActivity.reviewError(kind, missing);
             assertTrue(hint.startsWith("No current " + kind + " snapshot"));
+            assertTrue(hint.contains("first time"));
+            assertTrue(hint.contains("previous share expires"));
             assertTrue(hint.contains("Refresh"));
-            assertEquals("Disconnected", ControlActivity.reviewError(kind, "Disconnected"));
         }
+        assertTrue(ControlActivity.reviewError("GitHub", "Terminal unavailable")
+                .contains("Desktop unavailable"));
+        assertEquals("Other error", ControlActivity.reviewError("GitHub", "Other error"));
+    }
+
+    @Test public void failedReviewKeepsLastSuccessfulRefreshTimestamp() {
+        long lastSuccessfulAt = 1_767_000_000_000L;
+        String hint = ControlActivity.reviewError("GitHub", "Disconnected", lastSuccessfulAt);
+        assertTrue(hint.contains("Desktop unavailable"));
+        assertTrue(hint.contains("Last successful refresh: "
+                + ControlActivity.reviewTimestamp(lastSuccessfulAt)));
+        assertTrue(ControlActivity.reviewSuccess("/workspace", lastSuccessfulAt).contains("/workspace"));
     }
 
     @Test public void providerLinksStayOnTheirOwnService() {
