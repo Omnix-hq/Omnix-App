@@ -5,6 +5,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   const transport = createApi();
   const reads = new Map();
   const pages = new Map();
+  const memoryStore = new Map();
   const freshFor = 30_000;
   const retainFor = 180_000;
   const api = { ...transport, get: cachedGet };
@@ -114,11 +115,14 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   }
 
   function stored(key, fallback = '') {
+    if (memoryStore.has(key)) return memoryStore.get(key);
     try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
   }
 
   function store(key, value) {
-    localStorage.setItem(key, value);
+    const next = String(value);
+    memoryStore.set(key, next);
+    try { localStorage.setItem(key, next); } catch { /* Apply for this window when storage is unavailable. */ }
   }
 
   function asRoute(value) {
