@@ -36,8 +36,11 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
 
   function displayDate(value) {
     if (!value) return 'No due date';
+    const [year, month, date] = value.slice(0, 10).split('-').map(Number);
     const day = new Date(value.slice(0, 10) + 'T12:00:00');
-    return Number.isNaN(day.getTime()) ? 'No due date' : day.toLocaleDateString();
+    const valid = !Number.isNaN(day.getTime()) && day.getFullYear() === year &&
+      day.getMonth() + 1 === month && day.getDate() === date;
+    return valid ? day.toLocaleDateString() : 'No due date';
   }
 
   function taskName(task) {
