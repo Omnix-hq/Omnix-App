@@ -61,7 +61,8 @@ final class TerminalClient implements Closeable {
 
     record Terminal(String id, String title, String directory, String workspacePath, String branch, int limitMB, boolean running, String activity, String attentionId,
                     boolean supportsAttachments, String codexAction, boolean requiresMacReview,
-                    boolean canApproveCodexPermission, boolean supportsWorkspaceUploads, PermissionReview permissionReview) {
+                    boolean canApproveCodexPermission, boolean supportsWorkspaceUploads, PermissionReview permissionReview,
+                    String workspaceID, String workspaceName, int paneNumber) {
         String status() {
             if (!running) return "Exited";
             return switch (activity) {
@@ -79,7 +80,7 @@ final class TerminalClient implements Closeable {
         }
 
         boolean inInbox() {
-            return running && ("blocked".equals(activity) || "done".equals(activity) || "error".equals(activity));
+            return running && ("blocked".equals(activity) || "error".equals(activity));
         }
     }
 
@@ -234,7 +235,10 @@ final class TerminalClient implements Closeable {
             String title = item.optString("workspaceName", "").strip();
             if (title.isBlank()) title = new java.io.File(path.replace('\\', '/')).getName();
             if (title.isBlank()) title = "Workspace";
-            int number = counts.merge(item.optString("workspaceID", path), 1, Integer::sum);
+            String workspaceID = item.isNull("workspaceID") ? path : item.optString("workspaceID", path);
+            if (workspaceID.isBlank()) workspaceID = path;
+            String workspaceName = title;
+            int number = counts.merge(workspaceID, 1, Integer::sum);
             if (number > 1) title += " · " + number;
             JSONObject review = item.optJSONObject("commandPermissionReview");
             PermissionReview permission = review == null ? null
@@ -244,9 +248,19 @@ final class TerminalClient implements Closeable {
                     item.optInt("uploadLimitBytes") >= 64 * 1024 * 1024 ? 64 : 16, item.getBoolean("isRunning"),
                     item.optString("activity", ""), item.optString("attentionID", ""),
                     item.optBoolean("supportsAttachments"), item.optString("codexAction", ""), item.optBoolean("requiresMacReview"),
-                    item.optBoolean("canApproveCodexPermission"), item.optBoolean("supportsWorkspaceUploads"), permission));
+                    item.optBoolean("canApproveCodexPermission"), item.optBoolean("supportsWorkspaceUploads"), permission,
+                    workspaceID, workspaceName, number));
         }
         return terminals;
+    }
+
+    TerminalFrame earlier(String id, String cursor) throws IOException, JSONException {
+        JSONObject page = request("screen", id, null, null, null, null, 0,
+                new JSONObject().put("historyBefore", cursor)).getJSONObject("screen");
+        if (page.getJSONArray("lines").length() != 0 || page.has("appearance")) {
+            throw new Rejected("The screen changed. Return to live output.");
+        }
+        return TerminalFrame.decode(page);
     }
 
     TerminalFrame screen(String id) throws IOException, JSONException {
@@ -315,9 +329,10 @@ final class TerminalClient implements Closeable {
         return request(operation, sessionId, bytes, null, null);
     }
 
-    void decideCommandPermission(Terminal terminal, boolean approve) throws IOException, JSONException {
+    void decideCommandPermission(Terminal terminal, boolean approve, String grant) throws IOException, JSONException {
+        if (!java.util.Objects.equals(grant, trustedSession)) throw new Rejected("Trust changed. Retry.");
         JSONObject decision = new JSONObject().put("approvalToken", terminal.permissionReview().token())
-                .put("approveCommand", approve);
+                .put("approveCommand", approve).put("trustedSession", grant);
         JSONObject reply = request("commandPermission", terminal.id(), null, terminal.attentionId(), null,
                 null, 0, decision);
         if (!reply.optBoolean("accepted")) throw new IOException("Missing permission decision receipt.");

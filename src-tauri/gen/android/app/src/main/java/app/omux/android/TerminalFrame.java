@@ -16,13 +16,16 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-record TerminalFrame(String text, int foreground, int background, List<Run> runs, String approvalAttention) {
+record TerminalFrame(String text, int foreground, int background, List<Run> runs, String approvalAttention, String reviewToken, String command, String historyCursor) {
     record Run(int start, int length, int foreground, int background, int style) {}
 
     static TerminalFrame decode(JSONObject snapshot) throws JSONException {
         JSONObject session = snapshot.optJSONObject("session");
         String approvalAttention = session != null && session.optBoolean("canApproveCodexPermission")
                 ? session.optString("attentionID", "") : "";
+        JSONObject review = session == null ? null : session.optJSONObject("commandPermissionReview");
+        String token = review == null || approvalAttention.isEmpty() ? "" : review.optString("token", "");
+        String command = token.isEmpty() ? "" : commandRows(snapshot.optJSONArray("lines"));
         StringBuilder history = new StringBuilder();
         JSONArray previous = snapshot.optJSONArray("scrollback");
         if (previous != null) {
@@ -47,7 +50,7 @@ record TerminalFrame(String text, int foreground, int background, List<Run> runs
                 }
             }
             return new TerminalFrame(history.append(text).toString(), rgb(appearance, "foreground", 0), rgb(appearance, "background", 0),
-                    java.util.Collections.unmodifiableList(runs), approvalAttention);
+                    java.util.Collections.unmodifiableList(runs), approvalAttention, token, command, snapshot.optString("historyCursor", ""));
         }
         JSONArray lines = snapshot.getJSONArray("lines");
         int end = lines.length();
@@ -57,10 +60,33 @@ record TerminalFrame(String text, int foreground, int background, List<Run> runs
             if (index != 0) text.append('\n');
             text.append(lines.getString(index));
         }
-        return new TerminalFrame(text.toString(), 0, 0, java.util.Collections.emptyList(), approvalAttention);
+        return new TerminalFrame(text.toString(), 0, 0, java.util.Collections.emptyList(), approvalAttention, token, command, snapshot.optString("historyCursor", ""));
     }
 
-    int canvasColor() { return background == 0 ? 0xff141517 : background; }
+    // Only use the current viewport. History can contain unrelated older requests.
+    private static String commandRows(JSONArray lines) throws JSONException {
+        if (lines == null) return "";
+        int heading = lines.length() - 1;
+        while (heading >= 0 && !lines.getString(heading).trim()
+                .equals("Would you like to run the following command?")) heading--;
+        if (heading < 0) return "";
+        StringBuilder result = new StringBuilder();
+        for (int index = heading + 1; index < lines.length(); index++) {
+            String row = lines.getString(index);
+            if (row.trim().matches("^[›>]?\\s*\\d+\\. Yes, proceed \\(y\\)$")) {
+                while (result.length() > 0 && result.charAt(result.length() - 1) == '\n')
+                    result.setLength(result.length() - 1);
+                return result.toString();
+            }
+            if (result.length() == 0) {
+                if (row.trim().startsWith("$ ")) result.append(row.substring(row.indexOf("$ ") + 2));
+            } else result.append('\n').append(row);
+            if (result.length() > 65536) return "";
+        }
+        return "";
+    }
+
+    int canvasColor() { return background == 0 ? 0xff142239 : background; }
     int textColor() { return readable(foreground == 0 ? 0xffe7edf4 : foreground, canvasColor()); }
 
     // Preserve the agent's palette where possible, including reverse-video runs.

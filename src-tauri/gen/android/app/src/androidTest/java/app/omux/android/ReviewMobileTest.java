@@ -2,7 +2,6 @@ package app.omux.android;
 
 import static org.junit.Assert.*;
 import android.net.Uri;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.test.core.app.ActivityScenario;
@@ -72,12 +71,19 @@ public class ReviewMobileTest {
         }
     }
 
-    @Test public void reviewControlsAndLongPatchPaging() {
+    @Test public void deviceScreenExplainsCameraPhotoAndLinkPairing() {
+        try (ActivityScenario<ControlActivity> scenario = ActivityScenario.launch(ControlActivity.class)) {
+            for (String text : new String[]{"Scan QR code", "Choose QR from Photos", "Use a pairing link"}) {
+                androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(text))
+                        .check(androidx.test.espresso.assertion.ViewAssertions.matches(
+                                androidx.test.espresso.matcher.ViewMatchers.isDisplayed()));
+            }
+        }
+    }
+
+    @Test public void longPatchRemainsPageable() {
         try (ActivityScenario<ControlActivity> scenario = ActivityScenario.launch(ControlActivity.class)) {
             scenario.onActivity(activity -> {
-                LinearLayout tools = activity.reviewPair("GitHub", "Changes");
-                assertEquals("GitHub", ((Button)tools.getChildAt(0)).getText().toString());
-                assertEquals("Changes", ((Button)tools.getChildAt(1)).getText().toString());
                 LinearLayout body = new LinearLayout(activity);
                 StringBuilder patch = new StringBuilder();
                 for (int i = 0; i < 100; i++) patch.append("+added\n");

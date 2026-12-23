@@ -44,7 +44,8 @@ class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) 
     @Command
     fun openControl(invoke: Invoke) {
         val args = invoke.getArgs()
-        val script = args.getString("identityScript")
+        val identityScript = args.getString("identityScript")
+        val script = "(() => { const includeOmuxWorkspaceSession = true; return $identityScript; })()"
         val showInbox = args.optBoolean("showInbox")
         val workspace = java.lang.ref.WeakReference(activity as MainActivity)
         activity.runOnUiThread {

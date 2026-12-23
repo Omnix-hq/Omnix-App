@@ -107,6 +107,7 @@ public final class OmuxPush extends FirebaseMessagingService {
         String terminal = incoming.terminal();
         String event = incoming.event();
         String status = incoming.status();
+        if (!"blocked".equals(status) && !"error".equals(status)) return;
         String title = incoming.title();
         String detail = TerminalNotifications.reason(status, data.getOrDefault("codexAction", ""), false);
         TerminalNotifications.rememberIf(this, owner, java.util.List.of(new TerminalNotifications.Event(
