@@ -136,6 +136,7 @@ public final class AttentionWatch extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         Set<String> current = new HashSet<>();
         String owner = target.account().isEmpty() ? target.device() : target.account();
+        TerminalNotifications.reconcile(this, owner, target.device(), sessions);
         for (TerminalClient.Terminal terminal : sessions) {
             TerminalNotifications.Event event = TerminalNotifications.fromTerminal(target.device(), terminal);
             if (event == null) continue;

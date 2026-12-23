@@ -53,7 +53,7 @@ public final class TailscaleSession {
         }
     }
 
-    private static boolean hasActiveVPN(Context context) {
+    static boolean hasActiveVPN(Context context) {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         if (manager == null) return true;
         for (Network network : manager.getAllNetworks()) {

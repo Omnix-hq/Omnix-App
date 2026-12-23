@@ -210,6 +210,7 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        app.omux.android.EmbeddedNetwork.install(application)
         AndroidAppUpdates.preferences(this).registerOnSharedPreferenceChangeListener(updateListener)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false

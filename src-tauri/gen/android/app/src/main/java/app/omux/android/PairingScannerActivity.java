@@ -3,10 +3,12 @@ package app.omux.android;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BitmapRegionDecoder;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -52,6 +54,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class PairingScannerActivity extends ComponentActivity {
+    static final String OPEN_PHOTOS = "app.omux.android.OPEN_PAIRING_PHOTOS";
     private final ExecutorService images = Executors.newSingleThreadExecutor();
     private DecoratedBarcodeView scanner;
     private TextView instruction;
@@ -61,6 +64,7 @@ public final class PairingScannerActivity extends ComponentActivity {
     private boolean resumed;
     private boolean feedbackOpen;
     private boolean readingPhoto;
+    private boolean openPhotosOnStart;
 
     private final androidx.activity.result.ActivityResultLauncher<String> cameraPermission =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
@@ -72,6 +76,7 @@ public final class PairingScannerActivity extends ComponentActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        openPhotosOnStart = state == null && getIntent().getBooleanExtra(OPEN_PHOTOS, false);
         if (Build.VERSION.SDK_INT < 35) {
             getWindow().setStatusBarColor(Color.TRANSPARENT);
             getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -104,7 +109,7 @@ public final class PairingScannerActivity extends ComponentActivity {
                 canvas.clipOutPath(cutout);
                 canvas.drawColor(0x99000000);
                 canvas.restore();
-                paint.setColor(Color.WHITE);
+                paint.setColor(0xff86e1cf);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp(2));
                 canvas.drawPath(cutout, paint);
@@ -125,7 +130,7 @@ public final class PairingScannerActivity extends ComponentActivity {
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(button("Close", this::finish), new LinearLayout.LayoutParams(dp(78), -2));
-        TextView title = text("Pair a Mac", 17);
+        TextView title = text("Scan QR code", 17);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         title.setGravity(Gravity.CENTER);
@@ -153,7 +158,7 @@ public final class PairingScannerActivity extends ComponentActivity {
         photos.setText("Choose a QR photo");
         photos.setTextColor(0xff1c1c1e);
         GradientDrawable primary = new GradientDrawable();
-        primary.setColor(Color.WHITE);
+        primary.setColor(0xff86e1cf);
         primary.setCornerRadius(dp(24));
         photos.setBackground(primary);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
@@ -173,13 +178,16 @@ public final class PairingScannerActivity extends ComponentActivity {
         });
         flashlight.setEnabled(false);
         setContentView(root);
-        if (state == null && !hasCameraPermission()) cameraPermission.launch(Manifest.permission.CAMERA);
+        if (state == null && !openPhotosOnStart && !hasCameraPermission()) cameraPermission.launch(Manifest.permission.CAMERA);
     }
 
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        resumeCamera();
+        if (openPhotosOnStart) {
+            openPhotosOnStart = false;
+            photos.performClick();
+        } else resumeCamera();
     }
 
     @Override protected void onPause() {
@@ -222,7 +230,7 @@ public final class PairingScannerActivity extends ComponentActivity {
     private void finishWithCode(String code) {
         if (isFinishing() || feedbackOpen) return;
         if (!validCode(code)) {
-            instruction.setText("Use a pairing QR from Mobile Access on your Mac.");
+            instruction.setText("Use a pairing QR from Mobile Access on your computer.");
             resumeCamera();
             return;
         }
@@ -231,15 +239,18 @@ public final class PairingScannerActivity extends ComponentActivity {
     }
 
     private void readPhoto(Uri image) {
-        if (image == null) return;
+        if (image == null) {
+            resumeCamera();
+            return;
+        }
         readingPhoto = true;
         pauseCamera();
         photos.setEnabled(false);
         instruction.setText("Checking image for a QR code…");
         images.execute(() -> {
             String code = null;
-            try { code = decodePhoto(image); }
-            catch (IOException | ReaderException | RuntimeException ignored) {
+            try { code = decodePhoto(getContentResolver(), image); }
+            catch (IOException | RuntimeException ignored) {
                 // A photo can be unavailable or simply have no QR code.
             }
             String result = code;
@@ -261,10 +272,10 @@ public final class PairingScannerActivity extends ComponentActivity {
         catch (IllegalArgumentException invalid) { return false; }
     }
 
-    private String decodePhoto(Uri image) throws IOException, ReaderException {
+    static String decodePhoto(ContentResolver resolver, Uri image) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
-        try (InputStream source = getContentResolver().openInputStream(image)) {
+        try (InputStream source = resolver.openInputStream(image)) {
             BitmapFactory.decodeStream(source, null, options);
         }
         if (options.outWidth < 1 || options.outHeight < 1) throw new IOException("Image could not be read");
@@ -273,10 +284,44 @@ public final class PairingScannerActivity extends ComponentActivity {
                 || Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 8192) options.inSampleSize *= 2;
         options.inJustDecodeBounds = false;
         Bitmap bitmap;
-        try (InputStream source = getContentResolver().openInputStream(image)) {
+        try (InputStream source = resolver.openInputStream(image)) {
             bitmap = BitmapFactory.decodeStream(source, null, options);
         }
         if (bitmap == null) throw new IOException("Image could not be read");
+        String code = decodeBitmap(bitmap);
+        if (code != null && validCode(code)) return code;
+        return options.inSampleSize > 1 ? decodePhotoRegions(resolver, image, code) : code;
+    }
+
+    private static String decodePhotoRegions(ContentResolver resolver, Uri image, String unrelated) throws IOException {
+        try (InputStream source = resolver.openInputStream(image)) {
+            if (source == null) return unrelated;
+            BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(source, false);
+            if (decoder == null) return unrelated;
+            try {
+                int width = decoder.getWidth(), height = decoder.getHeight();
+                int tileWidth = Math.min(1600, width), tileHeight = Math.min(1600, height);
+                int columns = Math.min(4, (width + 1199) / 1200);
+                int rows = Math.min(4, (height + 1199) / 1200);
+                for (int row = 0; row < rows; row++) {
+                    for (int column = 0; column < columns; column++) {
+                        if (Thread.currentThread().isInterrupted()) return unrelated;
+                        int left = columns == 1 ? 0 : column * (width - tileWidth) / (columns - 1);
+                        int top = rows == 1 ? 0 : row * (height - tileHeight) / (rows - 1);
+                        Bitmap tile = decoder.decodeRegion(new Rect(left, top, left + tileWidth, top + tileHeight), null);
+                        if (tile == null) continue;
+                        String found = decodeBitmap(tile);
+                        if (found != null && validCode(found)) return found;
+                    }
+                }
+            } finally { decoder.recycle(); }
+        } catch (IllegalArgumentException unsupported) {
+            // Some providers can supply a bitmap but do not support region decoding.
+        }
+        return unrelated;
+    }
+
+    private static String decodeBitmap(Bitmap bitmap) {
         RGBLuminanceSource luminance;
         try {
             int width = bitmap.getWidth();
@@ -287,9 +332,7 @@ public final class PairingScannerActivity extends ComponentActivity {
                 for (int i = 0; i < pixels.length; i++) if (Color.alpha(pixels[i]) < 128) pixels[i] = Color.WHITE;
             }
             luminance = new RGBLuminanceSource(width, height, pixels);
-        } finally {
-            bitmap.recycle();
-        }
+        } finally { bitmap.recycle(); }
         return decodePairingCode(luminance);
     }
 
@@ -308,7 +351,15 @@ public final class PairingScannerActivity extends ComponentActivity {
                             unrelated = result.getText();
                         }
                     } catch (ReaderException missed) {
-                        // Try the other contrast, crop and threshold combinations.
+                        // Try the single-code detector when there are too few finder patterns for the multi-reader.
+                    }
+                    try {
+                        String result = new com.google.zxing.qrcode.QRCodeReader()
+                                .decode(new BinaryBitmap(threshold), hints).getText();
+                        if (validCode(result)) return result.trim();
+                        unrelated = result;
+                    } catch (ReaderException missed) {
+                        // Try the next contrast, crop, or threshold.
                     }
                 }
             }

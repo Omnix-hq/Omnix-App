@@ -80,6 +80,28 @@ final class TerminalNotifications {
                 .sorted(java.util.Comparator.comparingLong(Event::time).reversed()).collect(java.util.stream.Collectors.toList());
     }
 
+    // Only a successful snapshot of this computer can resolve its prior requests.
+    static synchronized boolean reconcile(Context context, String owner, String device,
+                                          List<TerminalClient.Terminal> sessions) {
+        if (owner == null || owner.isEmpty() || device == null || device.isEmpty()) return false;
+        var events = load(context, owner);
+        if (events.isEmpty()) return false;
+        var live = new LinkedHashSet<String>();
+        for (var session : sessions) {
+            if (session.inInbox() && !session.attentionId().isEmpty()) live.add(key(session.attentionId()));
+        }
+        var resolved = new LinkedHashSet<String>();
+        events.replaceAll((id, event) -> {
+            if (event.read() || !device.equalsIgnoreCase(event.device()) || live.contains(id)) return event;
+            resolved.add(id);
+            return new Event(event.id(), event.device(), event.terminal(), event.title(), event.detail(), event.time(), true);
+        });
+        if (resolved.isEmpty()) return false;
+        save(context, owner, events, null);
+        dismiss(context, resolved);
+        return true;
+    }
+
     static synchronized void markRead(Context context, String owner, String id) {
         if (owner == null || owner.isEmpty()) return;
         var events = load(context, owner);
@@ -131,14 +153,23 @@ final class TerminalNotifications {
         if (!allowed.getAsBoolean()) return;
         Event event = load(context, owner).get(key(id));
         if (event != null && !event.read()) {
+            // A push and the background watcher may race, or the watcher may restart.
+            var posted = storedIds(context, "posted:" + key(owner));
+            if (!posted.add(key(id))) return;
             context.getSystemService(NotificationManager.class).notify(id, notificationID, notification);
+            while (posted.size() > LIMIT) posted.remove(posted.iterator().next());
+            preferences(context).edit().putString("posted:" + key(owner), new JSONArray(posted).toString()).apply();
         }
     }
 
     private static LinkedHashSet<String> deleted(Context context, String owner) {
+        return storedIds(context, "deleted:" + key(owner));
+    }
+
+    private static LinkedHashSet<String> storedIds(Context context, String name) {
         var values = new LinkedHashSet<String>();
         try {
-            JSONArray stored = new JSONArray(preferences(context).getString("deleted:" + key(owner), "[]"));
+            JSONArray stored = new JSONArray(preferences(context).getString(name, "[]"));
             for (int index = 0; index < stored.length(); index++) values.add(stored.getString(index));
         } catch (JSONException ignored) {}
         return values;

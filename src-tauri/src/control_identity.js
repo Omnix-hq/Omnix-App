@@ -37,6 +37,10 @@
       user_id: user.id,
       access_token: directory?.access_token ?? '',
       expires_at: directory?.expires_at ?? 0,
+      ...(typeof includeOmuxWorkspaceSession === 'boolean' && includeOmuxWorkspaceSession ? {
+        workspace_access_token: active.access_token,
+        workspace_expires_at: active.expires_at,
+      } : {}),
       name: typeof name === 'string' ? name.trim().slice(0, 100) : '',
       photo: typeof photo === 'string' && photo.length <= 1_000_000 &&
         /^(https:\/\/|data:image\/(?:png|jpeg|webp);base64,)/i.test(photo) ? photo : '',
