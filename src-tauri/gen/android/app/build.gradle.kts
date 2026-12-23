@@ -49,8 +49,8 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = providers.environmentVariable("OMNIX_ANDROID_VERSION_CODE")
-            .orElse("2000").get().toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.2.0")
+            .orElse("2048").get().toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.2.1")
     }
     signingConfigs {
         if (releaseSigning.all { it != null }) create("distribution") {
