@@ -5,7 +5,7 @@
 
 ### Android and Omux 0.2 preview
 
-Open **Omux → Sessions** and select a paired desktop workspace. Under Strict Mode, wait for desktop approval before expecting an input or upload to arrive. Check Sent files for the desktop path. If the desktop quits while keeping terminals running, reopen Omux on the computer to restore phone access.
+Open **Omux → Sessions** and select a paired desktop workspace. On Mac, choose the access mode and timer when pairing. Check Sent files for the desktop path. If the desktop quits while keeping terminals running, reopen Omux on the computer to restore phone access.
 
 Keep the same package ID and signing identity for in-place updates. A development APK and a production APK can appear as separate apps. Keep the existing installation until you have verified access to your account and data.
 
@@ -101,15 +101,15 @@ For the installed app option, **Connect Tailscale for remote Macs** is optional.
 2. Tap **Omux** at the top right of chat or **Open Omux** below the email sign-in form. Scan the QR code or paste the invitation link. Tap **Omnix** to return to your workspace.
 3. Enter the phone's confirmation code in **Mobile Access** on your Mac. Open a paired terminal from the phone.
 
-If reconnecting fails, check the network and **Mobile Access**. If the Mac no longer lists your phone, create a fresh invitation and tap **Pair again or manage saved Mac**. Keep Omux in the foreground on the Mac when approving input or uploads. Android waits up to two minutes for the desktop approval response. Check the terminal before retrying if the connection drops.
+If reconnecting fails, check the network and **Mobile Access**. If the Mac no longer lists your phone, create a fresh invitation and tap **Pair again or manage saved Mac**. When Strict Mode pauses control, open **Mobile Access → Paired Phones** and verify on the Mac. Check the terminal before retrying if the connection drops.
 
 You can also select a photo of the invitation QR code. Keep the entire square visible. With an updated Mac host, **Sessions** follows the Mac sidebar order, including pinned workspaces. Each terminal shows its workspace name, status, folder and available Git branch or worktree details. A separate working directory appears only when it differs from the workspace folder. Older hosts use folder names as a fallback.
 
 On Android, scroll with one or two fingers to read earlier output. Live updates keep your scroll position while you read. Tap the down arrow or **Options → Jump to latest** to stop a swipe and return to the bottom. With **Follow new output** enabled, the terminal stays at the bottom as new output arrives. In a writable local terminal, choose **Upload** to send a file, image or video. Updated clients and hosts support up to 64 MB per file. Older versions are limited to 16 MB.
 
-**Trusted Session** is optional for a phone paired in **Strict Mode**. In Mobile Access, select that phone and choose 15 minutes, 1 hour or 8 hours. On Mac, turn off Current workspace only before pairing for control. On Android 11 or later, tap Unlock, verify with a strong biometric, then tap again to send. Returning from the background requires verification again. If unavailable, choose End trust now on the desktop to return to Strict Mode. Older clients still need desktop approval.
+On Mac, **Current Workspace Only** works with **View Only**, **Strict Mode** and **Approve Mode**. View Only lets you read terminal output. Strict Mode requires Mac verification every 30 minutes. Approve Mode allows full terminal control without repeat Mac checks. Choose a timer for either control mode, including 8, 10 or 12 hours, or a custom duration of 1–1,440 minutes. Unlock with a strong biometric on Android 11 or later, or Face ID or Touch ID on iPhone. Verify again after five idle minutes or a change in connection or access.
 
-Trust allows commands as your desktop user across all open terminals. The biometric check is local to the Android app. A compromised phone could send commands during the grant. File uploads and explicit permission decisions still require desktop review. Shell text can perform sensitive actions that Omux cannot identify. Expiry or End trust now returns to per-action review. Revoke or disconnect to remove access entirely. Locking the desktop or quitting ends trust. Running jobs continue.
+Biometric checks run on the phone. Only pair a device you trust. Terminal commands run with your Mac account’s permissions, even if you disable agent approvals. Expiry and **End Control Now** return the phone to read-only access. Locking the Mac ends control. Restart the timer from **Paired Phones** using Mac authentication. Revoke a pairing to remove access. Existing jobs continue.
 
 On Windows 11 x64 previews with **Mobile access**, scan the PC invitation in Omnix on Android and confirm the matching code on Windows. Pair again after locking Windows or quitting. Strict Mode enables reviewed uploads to the project folder, **Received** in Explorer, **Sent files** on Android and sharing a local development server for up to 15 minutes. Older Windows builds without this control support local workspaces only.
 
@@ -121,7 +121,7 @@ On Mac, share a listening port from the workspace’s ports menu. On Android, ch
 
 On Android, choose **Save and paste** to insert the saved Mac file path into the active terminal without pressing Enter. Check the path and add instructions before submitting to an agent that can read the file. Choose **Save only** to store the file without changing terminal input. The confirmation shows the final Mac path. Files go into the current Mac terminal folder or the existing subfolder you choose. After restarting the host, share the localhost port again and reopen it in Phone previews.
 
-When you reopen Omux mode, the app reconnects using your saved pairing if the Mac is reachable and unlocked. To respond to a Codex terminal permission prompt from your phone, enable **Allow Codex approvals** for this control-enabled phone in **Mobile Access** on your Mac. Read the prompt on your phone, then use the arrow keys and **Return** to choose.
+When you reopen Omux mode, the app reconnects using your saved pairing if the Mac is reachable and unlocked. To review supported Codex command prompts, enable **Allow Agent Approvals** for this phone on your Mac. Read the current command on your phone and choose whether to allow it once or disallow it. Sign-in and unsupported permissions stay on the Mac.
 
 Tap the Omux bell to see **All** or **Unread** updates grouped by date. Use the top menu to mark everything read or clear history. Individual actions are in the row menu on Android and available by swiping on iOS. On Android, the bell menu also opens system notification settings and offers watch and push controls when supported by the connected Mac. The Agent inbox shows paired terminals that need attention. For network setup and pairing permissions, see the [Omux pairing guide](https://github.com/Omnix-hq/omux/blob/main/docs/user-guide.md#pair-a-phone).
 

@@ -20,6 +20,8 @@
 	<string>2048</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock Omux terminal control and enabled agent decisions.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan a pairing code from Mobile Access on your Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>

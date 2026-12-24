@@ -6,8 +6,10 @@ import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.appcompat.widget.AppCompatTextView;
+
 final class TerminalScrollView extends ScrollView {
-    static final class Output extends TextView {
+    static final class Output extends AppCompatTextView {
         Output(Context context) {
             super(context);
             setTextIsSelectable(true);

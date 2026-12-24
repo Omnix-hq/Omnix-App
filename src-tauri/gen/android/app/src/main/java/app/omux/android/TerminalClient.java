@@ -53,7 +53,9 @@ final class TerminalClient implements Closeable {
     private volatile String trustedSession;
     String trustedSession() { return trustedSession; }
 
-    private boolean viewOnly = true;
+    private volatile boolean viewOnly = true;
+    private volatile String accessNotice = "View-only access";
+    String accessNotice() { return accessNotice; }
     private InputStream input;
     private OutputStream output;
 
@@ -211,11 +213,11 @@ final class TerminalClient implements Closeable {
                 new JSONObject().put("reviewKind", kind));
     }
 
-    void propose(String terminal, String snapshot, String kind, String draft) throws IOException, JSONException {
+    void propose(String terminal, String snapshot, String kind, String draft, String grant) throws IOException, JSONException {
         byte[] data = draft.getBytes(StandardCharsets.UTF_8);
         if (isViewOnly() || data.length == 0 || data.length > 16000) throw new Rejected("Use a writable device and a draft under 16 KB.");
         JSONObject reply = request("reviewProposal", terminal, Base64.getEncoder().encodeToString(data),
-                null, snapshot, null, 0, new JSONObject().put("reviewKind", kind));
+                null, snapshot, null, 0, new JSONObject().put("reviewKind", kind).put("trustedSession", grant));
         if (!reply.optBoolean("accepted")) throw new Rejected("Refresh Changes and try again.");
     }
 
@@ -267,9 +269,9 @@ final class TerminalClient implements Closeable {
         return TerminalFrame.decode(request("screen", id, null).getJSONObject("screen"));
     }
 
-    void pasteReceived(String id, String path) throws IOException, JSONException {
+    void pasteReceived(String id, String path, String grant) throws IOException, JSONException {
         JSONObject reply = request("pasteReceived", id, null, null, null, null, 0,
-                new JSONObject().put("uploadedPath", path));
+                new JSONObject().put("uploadedPath", path).put("trustedSession", grant));
         if (!reply.optBoolean("accepted")) throw new Rejected("Couldn’t paste the saved path.");
     }
 
@@ -283,23 +285,23 @@ final class TerminalClient implements Closeable {
                 new JSONObject().put("trustedSession", grant));
     }
 
-    String attach(String terminal, String name, InputStream file, int limitMB, java.util.function.IntConsumer progress) throws IOException, JSONException {
-        request("attachmentStart", terminal, null, null, null, name);
-        return transfer(terminal, file, limitMB, progress).optString("uploadedPath", "");
+    String attach(String terminal, String name, String grant, InputStream file, int limitMB, java.util.function.IntConsumer progress) throws IOException, JSONException {
+        request("attachmentStart", terminal, null, null, null, name, 0, new JSONObject().put("trustedSession", grant));
+        return transfer(terminal, grant, file, limitMB, progress).optString("uploadedPath", "");
     }
 
     record Upload(String path, boolean pasted) {}
 
-    Upload upload(String terminal, String name, String folder, String conflict, boolean paste, InputStream file, int limitMB,
+    Upload upload(String terminal, String name, String folder, String conflict, boolean paste, String grant, InputStream file, int limitMB,
                   java.util.function.IntConsumer progress) throws IOException, JSONException {
         request("attachmentStart", terminal, null, null, null, name, 0,
-                new JSONObject().put("uploadFolder", folder).put("uploadConflict", conflict).put("pasteUpload", paste));
-        JSONObject result = transfer(terminal, file, limitMB, progress);
+                new JSONObject().put("trustedSession", grant).put("uploadFolder", folder).put("uploadConflict", conflict).put("pasteUpload", paste));
+        JSONObject result = transfer(terminal, grant, file, limitMB, progress);
         if (result.optBoolean("uploadNameConflict")) return null;
         return new Upload(result.optString("uploadedPath", result.getString("uploadedName")), result.optBoolean("pastedUpload"));
     }
 
-    private JSONObject transfer(String terminal, InputStream file, int limitMB, java.util.function.IntConsumer progress)
+    private JSONObject transfer(String terminal, String grant, InputStream file, int limitMB, java.util.function.IntConsumer progress)
             throws IOException, JSONException {
         final int limit = limitMB * 1024 * 1024;
         byte[] buffer = new byte[256 * 1024];
@@ -315,10 +317,11 @@ final class TerminalClient implements Closeable {
                 long delay = nextChunk - android.os.SystemClock.elapsedRealtime();
                 if (delay > 0) android.os.SystemClock.sleep(delay);
                 nextChunk = android.os.SystemClock.elapsedRealtime() + 40;
-                request("attachmentChunk", terminal, Base64.getEncoder().encodeToString(bytes));
+                request("attachmentChunk", terminal, Base64.getEncoder().encodeToString(bytes), null, null, null, 0,
+                        new JSONObject().put("trustedSession", grant));
                 progress.accept(total);
             }
-            return request("attachmentFinish", terminal, null);
+            return request("attachmentFinish", terminal, null, null, null, null, 0, new JSONObject().put("trustedSession", grant));
         } catch (IOException | JSONException error) {
             try { request("attachmentCancel", terminal, null); } catch (IOException | JSONException ignored) {}
             throw error;
@@ -338,10 +341,11 @@ final class TerminalClient implements Closeable {
         if (!reply.optBoolean("accepted")) throw new IOException("Missing permission decision receipt.");
     }
 
-    void reply(String terminal, String attention, String replyId, String text) throws IOException, JSONException {
+    void reply(String terminal, String attention, String replyId, String text, String grant) throws IOException, JSONException {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > 65_536) throw new Rejected("Enter a reply of up to 64 KiB.");
-        JSONObject response = request("reply", terminal, Base64.getEncoder().encodeToString(bytes), attention, replyId);
+        JSONObject response = request("reply", terminal, Base64.getEncoder().encodeToString(bytes), attention, replyId, null, 0,
+                new JSONObject().put("trustedSession", grant));
         if (!response.getBoolean("accepted")) throw new IOException("Reply receipt missing");
     }
 
@@ -388,7 +392,11 @@ final class TerminalClient implements Closeable {
         JSONObject reply = new JSONObject(new String(frame.toByteArray(), StandardCharsets.UTF_8));
         if (!id.equalsIgnoreCase(reply.getString("id"))) throw new IOException("Unexpected reply");
         if (reply.has("error")) throw new Rejected(reply.getString("error"));
-        if ("list".equals(operation)) trustedSession = reply.optString("trustedSession", null);
+        if ("list".equals(operation)) {
+            trustedSession = reply.optString("trustedSession", null);
+            viewOnly = reply.optBoolean("viewOnly", viewOnly);
+            accessNotice = reply.optString("accessNotice", "View-only access");
+        }
         return reply;
     }
 

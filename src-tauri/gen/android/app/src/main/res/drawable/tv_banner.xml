@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 320 × 180 at xhdpi. The launcher supplies the Omnix symbol at each density. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/ic_launcher_background" />
+    <item
+        android:width="68dp"
+        android:height="68dp"
+        android:gravity="left|center_vertical"
+        android:left="4dp"
+        android:drawable="@mipmap/ic_launcher_foreground" />
+    <item>
+        <vector
+            android:width="160dp"
+            android:height="90dp"
+            android:viewportWidth="160"
+            android:viewportHeight="90">
+            <!-- Omnix wordmark -->
+            <path
+                android:fillColor="@android:color/transparent"
+                android:strokeColor="#F4F7FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.2"
+                android:pathData="M67,36 C56,36 56,54 67,54 C78,54 78,36 67,36 Z
+                    M80,41 V53.5 M80,46 C80,39 89,39 89,46 V53.5 M89,46 C89,39 98,39 98,46 V53.5
+                    M104,41 V53.5 M104,46 C104,39 114,39 114,46 V53.5
+                    M120,41.5 V53.5 M120,36 V36.2
+                    M126,41.5 L136,53.5 M136,41.5 L126,53.5" />
+        </vector>
+    </item>
+</layer-list>

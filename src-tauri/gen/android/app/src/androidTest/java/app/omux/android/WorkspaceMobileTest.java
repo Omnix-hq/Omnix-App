@@ -72,11 +72,12 @@ public class WorkspaceMobileTest {
             var terminal = client.sessions().get(0);
             assertEquals("Demo", terminal.title());
             assertEquals("Windows terminal", client.screen(terminal.id()).text());
-            client.send(terminal.id(), "demo", null, null);
-            var receipt = client.upload(terminal.id(), "photo.jpg", "", "keepBoth", false,
+            String grant = client.trustedSession();
+            client.send(terminal.id(), "demo", null, grant);
+            var receipt = client.upload(terminal.id(), "photo.jpg", "", "keepBoth", false, grant,
                     new java.io.ByteArrayInputStream(new byte[]{1,2,3}), 64, bytes -> {});
             assertTrue(receipt.path().endsWith("photo.jpg"));
-            client.pasteReceived(terminal.id(), receipt.path());
+            client.pasteReceived(terminal.id(), receipt.path(), grant);
             for (int i = 0; i < 20 && client.previewPorts().isEmpty(); i++) Thread.sleep(75);
             int port = client.previewPorts().get(0);
             client.openPreview(port);
