@@ -34,7 +34,7 @@ function desktopData(api, view) {
     if (path === '/sources' && item.connector_type) return { title: item.display_name, cells: [cap(item.connector_type), cap(item.status), updated], action: 'connector:' + item.id };
     if (path === '/sources') return item.repository ? { title: item.repository, cells: ['GitHub', 'Connected', updated], route: '/github' } : { title: item.file_name || 'Untitled file', cells: ['File', fileStatus(item), updated], action: 'download:' + item.id };
     if (path === '/team') return { title: first(item, 'full_name', 'email', 'handle') || 'Workspace member', cells: [cap(item.role), item.status === 'pending' ? 'Invited' : item.status ? cap(item.status) : 'Active', updated] };
-    return { title: `${item.number ? '#' + item.number + '  ' : ''}${item.title || 'Issue'}`, cells: [cap(item.state), item.repository_full_name || '—', updated], action: 'external:' + (item.html_url || item.url || '') };
+    return { title: `${(item.issue_number || item.number) ? '#' + (item.issue_number || item.number) + '  ' : ''}${item.title || 'Issue'}`, cells: [cap(item.state), item.repository_full_name || '—', updated], action: 'external:' + (item.html_url || item.url || '') };
   }
 
   function records(path, items, state) {

@@ -150,6 +150,28 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     return entry.pending;
   }
 
+  // Start reads during document parsing. Bootstrap still verifies the workspace
+  // before consuming any page data. Only use this account's saved selection.
+  function warmStartup() {
+    if (!online || !asRoute(location.href) || (phone && doc[Symbol.for('omnix.workspace.installed')])) return;
+    const account = api.context();
+    if (!account) return;
+    const { user, workspace } = account;
+    api.get(phone ? '/workspaces' : '/workspaces/hierarchy').catch(() => {});
+    api.get('/profile').catch(() => {});
+    if (!workspace || stored('omnix.activeWorkspaceId.' + user) !== workspace) return;
+    const path = location.pathname;
+    const warm = url => api.get(url, { workspace }).catch(() => {});
+    if (data.flags[path]?.resource) {
+      warm(data.scoped(workspace, data.flags[path].resource));
+    } else if (path === '/analytics' || (!phone && path === '/dashboard')) {
+      warm('/conversations');
+      warm(data.scoped(workspace, 'decisions'));
+      warm(data.scoped(workspace, 'tasks'));
+      if (path === '/dashboard') warm(data.scoped(workspace, 'mentions'));
+    }
+  }
+
   function clearWorkspaceReads(user = state.user, workspace = state.workspace?.id) {
     for (const [key, entry] of reads) {
       if (entry.user === user && (!entry.workspace || entry.workspace === workspace)) reads.delete(key);
@@ -257,11 +279,13 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
     applyTheme();
     root.addEventListener('click', click);
-    if (phone) {
-      root.addEventListener('error', event => {
-        if (event.target.matches('.mobile-photo img')) event.target.remove();
-      }, true);
-    } else {
+    root.addEventListener('error', event => {
+      if (event.target.matches?.('.mobile-photo img, .author-photo img')) event.target.remove();
+    }, true);
+    root.addEventListener('focusout', event => {
+      if (picker?.input === event.target) closeMentions();
+    });
+    if (!phone) {
       root.addEventListener('pointerover', warmDestination);
       root.addEventListener('focusin', warmDestination);
     }
@@ -269,11 +293,13 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     root.addEventListener('change', change);
     root.addEventListener('submit', submit);
     dialog.addEventListener('close', () => {
-      canvas.removeAttribute('data-switching');
+      closeMentions();
+      formMentions.clear();
       dialogSubmit = null;
       const origin = !dialogOrigin?.isConnected && dialog.classList.contains('workspace-drawer')
         ? canvas.querySelector('[data-action="drawer"]') : dialogOrigin;
-      origin?.focus({ preventScroll: true });
+      const trigger = dialog.classList.contains('workspace-switcher') ? canvas.querySelector('.workspaceButton') : origin;
+      trigger?.focus({ preventScroll: true });
       dialogOrigin = null;
       showPendingUpdate();
     });
@@ -289,6 +315,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
 
   function render() {
     if (!canvas) return;
+    const reopenMentions = picker?.input.id === 'draft';
+    if (reopenMentions) closeMentions();
     const focused = root.activeElement;
     const field = ['draft', 'search', 'decision-query', 'channel-query'].includes(focused?.id) ? focused.id : '';
     const selection = field ? [focused.selectionStart, focused.selectionEnd] : [];
@@ -327,6 +355,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       const target = root.getElementById(field);
       target?.focus({ preventScroll: true });
       if (selection[0] !== null) target?.setSelectionRange(...selection);
+      if (reopenMentions && target) suggestMentions(target);
     }
     showPendingUpdate();
   }
@@ -378,15 +407,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const localPage = phone && (cachedPage || state.path === '/more' || (state.workspace && (state.path === '/dashboard' || (state.path === '/chat' && !state.thread))));
     if (!online && !localPage) return pageState('WifiOff', 'Can’t reach your workspace', 'Check your internet connection, then reload Omnix.', v.button('Reload workspace', 'reload', 'RefreshCw', 'primary'));
     if (bootstrapError) return pageState('CircleAlert', 'Couldn’t open your workspace', bootstrapError, v.button('Try again', 'bootstrap', 'RefreshCw', 'primary'));
-    if (booting) return pageState('LoaderCircle', 'Opening workspace…', phone ? '' : 'Loading your workspace and recent conversations.');
+    if (booting) return v.loadingPage(state, data.flags[state.path]);
     if (state.path === '/workspace') return v.workspaces(state);
     if (state.path === '/settings') return settingsPage();
     if (phone && state.path === '/more') return v.more();
     if (!state.workspace) return pageState('FolderOpen', 'Set up a workspace', 'Create a workspace for your team, or check for invitations sent to the email address you signed in with.', v.tools(v.button('Create workspace', 'create-workspace', 'Plus', 'primary'), v.button('Join a workspace', 'invitations')));
     if (dataError) return pageState('CircleAlert', 'Couldn’t open ' + v.labels[state.path], dataError, v.button('Try again', 'reload-page', 'RefreshCw', 'primary'));
-    if (loading && !['/dashboard', '/search', '/settings', '/more'].includes(state.path) && !(phone && state.path === '/chat' && !state.thread)) return pageState('LoaderCircle', 'Loading ' + v.labels[state.path].toLowerCase() + '…', '');
+    if (loading && state.path !== '/dashboard' && !(state.path === '/chat' && !state.thread)) return v.loadingPage(state, data.flags[state.path]);
     if (phone && state.streaming && !state.thread) return v.thread({ ...state, thread: { title: 'New chat' } });
-    if (state.path === '/dashboard') return v.home(state);
+    if (state.path === '/dashboard') return v.home(state, loading);
     if (state.path === '/chat') return state.thread ? v.thread(state) : v.newChat(state);
     if (state.path === '/conversations') return v.discussions(state);
     if (state.path === '/search') return v.search(state);
@@ -434,6 +463,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const route = asRoute(next);
     if (!route) return;
     if (dialog?.open) dialog.close();
+    awaitingProvider = null;
+    closeMentions();
     if (preserve) saveRoute();
     if (!preserve || route !== state.route) {
       const stream = activeStream;
@@ -521,7 +552,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       const account = dialog.querySelector('.phone-profile');
       if (phone && account) account.innerHTML = v.profileIdentity(state);
       confirmedProfileUser = context.user;
-      if (!phone || state.path === '/settings' || state.path === '/team' || state.channel) render();
+      if (!booting && (!phone || state.path === '/settings' || state.path === '/team' || state.channel)) render();
     }).catch(() => {});
     try {
       const workspaces = await readWorkspaces();
@@ -554,9 +585,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       }
       if (!state.workspace) bootstrapError = errorMessage(error);
     } finally {
+      // Drop speculative reads if the saved workspace is no longer accessible.
+      if (context.workspace && context.workspace !== state.workspace?.id) {
+        for (const [key, entry] of reads) {
+          if (entry.user === context.user && entry.workspace === context.workspace) reads.delete(key);
+        }
+      }
       booting = false;
-      if (phone && dialog.open && dialog.classList.contains('phone-workspace-switcher')) paintWorkspaces();
-      if (!phone || bootstrapError || state.path === '/workspace' || (restored && state.workspace?.name !== saved.item.name)) render();
+      if (dialog.open && dialog.matches('.phone-workspace-switcher, .workspace-switcher')) paintWorkspaces();
+      if (bootstrapError || (restored && (state.path === '/workspace' || state.workspace?.name !== saved.item.name))) render();
     }
     if (bootstrapError || api.context()?.user !== context.user) return;
     if (!restored || state.workspace?.id !== saved.item.id) navigate(state.route, { replace: true, preserve: false });
@@ -573,20 +610,22 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
   }
 
-  function switchWorkspace(id) {
+  function switchWorkspace(id, keepPage = false) {
     const selected = state.workspaces.find(workspace => workspace.id === id);
     if (!selected) return;
+    if (keepPage && id === state.workspace?.id) return closeDialog();
     saveRoute();
     activeStream?.abort();
     sidebarRequest?.abort();
-    const stayInDiscussions = phone && state.path === '/conversations';
+    // Keep the section, but never carry a record or conversation ID into another workspace.
+    const destination = keepPage || (phone && state.path === '/conversations') ? state.path : homeRoute;
     state.workspace = selected;
     state.recents = [];
     state.unread = 0;
     state.work = [];
     state.attention = [];
     setWorkspace(id);
-    navigate(stayInDiscussions ? '/conversations' : homeRoute, { preserve: false });
+    navigate(destination, { preserve: false });
     refreshSidebar();
   }
 
@@ -615,7 +654,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (!workspace) return;
     const scope = scopeKey();
     const current = () => list.isConnected && dialog.open && scope === scopeKey() && api.context()?.user === state.user;
-    if (!state.recents.length) list.textContent = 'Loading chats…';
+    if (!state.recents.length) list.innerHTML = v.loadingList('recent chats');
     try {
       const chats = await data.list('/history', workspace);
       if (!current()) return;
@@ -742,15 +781,18 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const scope = scopeKey();
     const pageRoute = data.flags[path] ? path : currentRoute;
     const key = routeKey(pageRoute);
-    const localPage = workspace && resume?.read(currentUser, workspace.id).pages?.[pageRoute];
-    const remembered = resume?.fresh(localPage) ? localPage : null;
+    const params = new URL(currentRoute, location.origin).searchParams;
     const recent = pages.get(key);
     const liveChat = phone && path === '/conversations' && online;
-    const cached = liveChat ? null : recent && Date.now() - recent.updated < retainFor ? recent : remembered;
+    const durable = resume && ((path === '/chat' && params.has('conversation')) || durableRecords.has(path));
+    let cached = !liveChat && recent && Date.now() - recent.updated < retainFor ? recent : null;
+    if (!cached && workspace && durable) {
+      const saved = resume.read(currentUser, workspace.id).pages?.[pageRoute];
+      if (resume.fresh(saved)) cached = saved;
+    }
     const visible = !!cached;
     cachedPage = visible;
     const valid = () => !pending.signal.aborted && pageRequest === pending && api.context()?.user === currentUser;
-    const params = new URL(currentRoute, location.origin).searchParams;
     const get = url => api.get(url, { workspace: workspace?.id, signal: pending.signal });
     dataError = '';
     pageData = visible ? structuredClone(cached.data) : null;
@@ -775,13 +817,18 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         if (valid()) pageData = path === '/tasks' ? list.map(item => ({ ...item, priority: item.priority || stored('omnix.desktop.priority.' + scopeKey() + '.' + item.id) })) : list;
       } else if (path === '/dashboard') {
         const items = pageData || [[], [], [], []];
+        let frame;
         const results = await Promise.allSettled([data.list('/history', workspace.id, pending.signal), data.list('/decisions', workspace.id, pending.signal), data.list('/tasks', workspace.id, pending.signal), get(data.scoped(workspace.id, 'mentions'))].map(async (read, index) => {
           const result = await read;
           if (!valid()) return;
           items[index] = data.array(result);
-          if (!visible) {
-            homeData(items);
-            render();
+          if (!visible && !frame) {
+            frame = requestAnimationFrame(() => {
+              frame = null;
+              if (!valid() || !loading) return;
+              homeData(items);
+              render();
+            });
           }
         }));
         if (valid()) {
@@ -792,11 +839,20 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         }
       } else if (path === '/conversations') {
         const read = liveChat ? url => transport.get(url,{workspace:workspace.id,signal:pending.signal}) : get;
-        const channels = data.array(await read(data.scoped(workspace.id, 'channels'))).filter(item => !item.is_archived);
-        const channel = channels.find(item => item.id === params.get('id')) || (!phone && !params.has('id') ? channels[0] : null);
+        const id = params.get('id');
+        const messagesFor = channelId => read(messagesPath(workspace.id, channelId, state.threadRoot));
+        // A linked channel is known up front. Still require a matching active
+        // channel before showing messages or advancing the read marker.
+        const linked = id && /^[a-zA-Z0-9_-]+$/.test(id);
+        const [list, batch] = await Promise.all([
+          read(data.scoped(workspace.id, 'channels')),
+          linked ? messagesFor(id) : null,
+        ]);
         if (!valid()) return;
-        if (phone && params.has('id') && !channel) throw Object.assign(new Error(),{status:404});
-        const messages = channel ? data.array(await read(messagesPath(workspace.id,channel.id,state.threadRoot))) : [];
+        const channels = data.array(list).filter(item => !item.is_archived);
+        const channel = channels.find(item => item.id === id) || (!phone && id === null ? channels[0] : null);
+        if (phone && id !== null && !channel) throw Object.assign(new Error(),{status:404});
+        const messages = channel ? data.array(linked ? batch : await messagesFor(channel.id)) : [];
         if (valid()) {
           if (phone && channel && !state.threadRoot) markChannelSeen(channel,messages);
           pageData = phone ? channels.map(channelState) : channels;
@@ -829,9 +885,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       } else if (path === '/integrations') {
         const readConnection = async (provider,label) => {
           try {
-            const connection = await transport.get('/integrations/' + provider + '/connection?workspace_id=' + encodeURIComponent(workspace.id),
+            const connection = await transport.get('/integrations/' + provider + '/connection?workspace_id=' + encodeURIComponent(workspace.id) + '&include_setup=true',
               {workspace:workspace.id,signal:pending.signal});
-            return connection && { ...connection, connected: true };
+            return connection && { connected: !connection.confirmation, ...connection };
           } catch (error) {
             if (error?.status === 401) throw error;
             return {error:providerError(label,error)};
@@ -848,9 +904,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         const view = Object.fromEntries(fields.map(field => [field, state[field]]));
         const entry = { scope, updated: Date.now(), data: structuredClone(pageData), view: structuredClone(view) };
         pages.set(key, entry);
-        if (resume && (path === '/dashboard' || path === '/chat' || durableRecords.has(path))) {
-          resume.savePage(currentUser, workspace.id, pageRoute, { ...entry, data: path === '/dashboard' ? null : entry.data });
-        }
+        if (durable) resume.savePage(currentUser, workspace.id, pageRoute, entry);
         cachedPage = true;
         while (pages.size > 36) pages.delete(pages.keys().next().value);
       }
@@ -875,17 +929,35 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   }
 
   function homeData([chats, decisions, tasks, mentions]) {
-    const recent = (items, path, label, icon) => items.map(item => {
+    // Select the three displayed records before formatting dates or building rows.
+    const work = [];
+    function collect(items, path, label, icon) {
+      for (const item of items) {
+        if (path === '/history' && item.is_archived) continue;
+        const updated = item.updated_at || item.created_at || '';
+        const index = work.findIndex(row => updated.localeCompare(row.updated) > 0);
+        if (index < 0 && work.length === 3) continue;
+        work.splice(index < 0 ? work.length : index, 0, { item, path, label, icon, updated });
+        if (work.length > 3) work.pop();
+      }
+    }
+    collect(chats, '/history', 'AI chat', 'MessagesSquare');
+    collect(decisions, '/decisions', 'Decision', 'BookOpen');
+    collect(tasks, '/tasks', 'Task', 'ListTodo');
+    const recent = ({ item, path, label, icon, updated }) => {
       const row = data.viewRow(path, item, state);
-      return { title: row.title, subtitle: label + ' · ' + v.date(item.updated_at || item.created_at), route: row.route, icon, updated: item.updated_at || item.created_at || '' };
-    });
-    state.work = [...recent(chats.filter(item => !item.is_archived), '/history', 'AI chat', 'MessagesSquare'), ...recent(decisions, '/decisions', 'Decision', 'BookOpen'), ...recent(tasks, '/tasks', 'Task', 'ListTodo')].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 3);
-    const assigned = tasks.filter(task => task.owner_user_id === state.user && task.due_date && task.status !== 'complete').sort((a, b) => a.due_date.localeCompare(b.due_date));
-    const unread = mentions.filter(item => !item.read_at).flatMap(item => {
+      return { title: row.title, subtitle: label + ' · ' + v.date(updated), route: row.route, icon, updated };
+    };
+    state.work = work.map(recent);
+    const assigned = tasks.filter(task => task.owner_user_id === state.user && task.due_date && task.status !== 'complete')
+      .sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 3);
+    state.attention = assigned.map(item => recent({ item, path: '/tasks', label: 'Task', icon: 'ListTodo', updated: item.updated_at || item.created_at || '' }));
+    for (const item of mentions) {
+      if (state.attention.length === 3) break;
+      if (item.read_at) continue;
       const route = asRoute(item.source_url);
-      return route ? [{ title: item.source_title, subtitle: 'Mention · ' + v.date(item.created_at), route, icon: 'Inbox' }] : [];
-    });
-    state.attention = [...recent(assigned, '/tasks', 'Task', 'ListTodo'), ...unread].slice(0, 3);
+      if (route) state.attention.push({ title: item.source_title, subtitle: 'Mention · ' + v.date(item.created_at), route, icon: 'Inbox' });
+    }
   }
 
   function inboxData() {
@@ -985,16 +1057,25 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   function paintWorkspaces() {
     const menu = dialog.querySelector('.menu-list');
     const expanded = new Set(Array.from(menu.querySelectorAll('[aria-expanded="true"]'), el => el.dataset.parent));
-    menu.innerHTML = workspaceChoices(expanded);
+    const query = dialog.querySelector('#workspace-query')?.value.trim().toLowerCase() || '';
+    menu.innerHTML = workspaceChoices(expanded, query);
   }
 
-  async function switcher(anchor) {
-    showDialog('Switch workspace', '<div class="menu-list"></div><footer>' + v.go('Manage workspaces', '/workspace', 'Settings', 'plain') + '</footer>', { anchor: phone ? undefined : anchor });
-    dialog.classList.add(phone ? 'phone-workspace-switcher' : 'workspace-switcher');
+  async function switcher() {
+    const list = '<div class="menu-list"></div>';
     if (!phone) {
-      canvas.setAttribute('data-switching', '');
+      const search = '<label class="field">Find a workspace<input id="workspace-query" type="search" placeholder="Search workspace or subspace…" autocomplete="off" autofocus></label>';
+      const actions = v.go('Manage workspaces', '/workspace') + v.button('Close', 'close');
+      showDialog('Switch workspace', search + list + '<footer>' + actions + '</footer>', {
+        description: 'Choose the context for your work.', closeButton: false,
+      });
+      dialog.classList.add('workspace-switcher');
       paintWorkspaces();
-      return;
+      root.getElementById('workspace-query').focus();
+      if (!workspaceError) return;
+    } else {
+      showDialog('Switch workspace', list + '<footer>' + v.go('Manage workspaces', '/workspace', 'Settings', 'plain') + '</footer>');
+      dialog.classList.add('phone-workspace-switcher');
     }
     const menu = dialog.querySelector('.menu-list');
     const user = state.user;
@@ -1015,15 +1096,19 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (menu.isConnected && dialog.open) paintWorkspaces();
   }
 
-  function workspaceChoices(expanded) {
-
-    function workspaceButton(item) {
+  function workspaceChoices(expanded, query) {
+    function workspaceButton(item, parent, childMatch) {
       const selected = item.id === state.workspace?.id;
+      if (!phone) {
+        const members = Number.isInteger(item.member_count) ? ' · ' + item.member_count + (item.member_count === 1 ? ' member' : ' members') : '';
+        const detail = childMatch ? 'Matching subspace inside' : parent ? parent.name + ' / ' + item.name : 'Root workspace' + members;
+        return `<button type="button" data-action="workspace:${v.escape(item.id)}" class="${selected ? 'selected' : 'plain'}" aria-label="Switch to ${v.escape(item.name)}" aria-pressed="${selected}">
+          <span class="grow"><strong>${v.escape(item.name)}</strong><small>${v.escape(detail)}</small></span>${selected ? v.icon('Check') : ''}</button>`;
+      }
       const words = item.name.trim().split(/\s+/);
       const initials = (words.length === 1 ? words[0].slice(0, 2) : words.slice(0, 2).map(word => word[0]).join('')).toUpperCase();
       return `<button type="button" data-action="workspace:${v.escape(item.id)}" class="${selected ? 'selected' : 'plain'}" ${selected ? 'aria-current="true"' : ''}><span class="avatar" aria-hidden="true">${v.escape(initials)}</span><strong class="grow">${v.escape(item.name)}</strong>${selected ? v.icon('Check') : ''}</button>`;
     }
-    if (!phone) return state.workspaces.map(workspaceButton).join('');
     const status = workspaceRead ? '<small role="status">Checking workspaces…</small>'
       : workspaceError ? '<p role="alert">' + v.escape(workspaceError) + '</p>' + v.button('Retry','switch','RefreshCw','plain') : '';
     const children = new Map();
@@ -1034,19 +1119,23 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       children.get(parent).push(item);
     }
     const shown = new Set();
-    function branch(item) {
+    function branch(item, includeAll = false) {
       if (shown.has(item.id)) return '';
       shown.add(item.id);
       const items = children.get(item.id) || [];
       const group = 'workspace-children-' + shown.size;
+      const match = includeAll || !query || item.name.toLowerCase().includes(query);
+      const nested = items.map(child => branch(child, match)).join('');
+      if (!match && !nested) return '';
       const open = expanded.has(item.id);
-      const expand = items.length ? v.button('Subspaces in ' + item.name, 'workspace-expand','ChevronDown','plain',true,
+      const expand = nested ? v.button('Subspaces in ' + item.name, 'workspace-expand',phone ? 'ChevronDown' : 'ChevronRight','plain',true,
         'data-parent="' + v.escape(item.id) + '" aria-expanded="' + open + '" aria-controls="' + group + '"') : '';
-      return '<div><div class="workspace-option">' + workspaceButton(item) + expand + '</div>' +
-        (items.length ? '<div class="workspace-children" id="' + group + '"' + (open ? '' : ' hidden') + '>' + items.map(branch).join('') + '</div>' : '') + '</div>';
+      return '<div><div class="workspace-option">' + workspaceButton(item, byId.get(item.parent_workspace_id), !match) + expand + '</div>' +
+        (nested ? '<div class="workspace-children" id="' + group + '"' + (open ? '' : ' hidden') + '>' + nested + '</div>' : '') + '</div>';
     }
-    const tree = (children.get(null) || []).map(branch).join('') + [...byId.values()].map(branch).join('');
-    return (tree || (!status ? '<p>No workspaces available.</p>' : '')) + status;
+    const tree = (children.get(null) || []).map(item => branch(item)).join('') + [...byId.values()].map(item => branch(item)).join('');
+    const empty = query ? 'No workspaces match your search.' : 'No workspaces available.';
+    return (tree || (!status ? '<p role="status">' + empty + '</p>' : '')) + status;
   }
 
   function quickSwitcher() {
@@ -1063,9 +1152,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   }
 
   function field(label, key, { type = 'text', value = '', required, max = 180, options } = {}) {
-    const attrs = `name="${v.escape(key)}" ${required ? 'required' : ''}`;
+    const mentionable = key === 'content' || (state.path === '/decisions' && ['description','decision_reason'].includes(key));
+    const attrs = (mentionable ? 'data-mentions ' : '') + `name="${v.escape(key)}" ${required ? 'required' : ''}`;
     const input = options ? `<select ${attrs}>${options.map(([name, key]) => `<option value="${v.escape(key)}" ${key === value ? 'selected' : ''}>${v.escape(name)}</option>`).join('')}</select>` : type === 'textarea' ? `<textarea ${attrs} maxlength="${max}">${v.escape(value)}</textarea>` : `<input ${attrs} type="${type}" value="${type === 'file' ? '' : v.escape(value)}" maxlength="${max}">`;
-    return `<label class="field">${v.escape(label)}${input}</label>`;
+    const hint = mentionable ? '<small>Type @ to mention a teammate</small>' : '';
+    return `<label class="field">${v.escape(label)}${input}${hint}</label>`;
   }
 
   function form(title, description, fields, action, handler) {
@@ -1144,6 +1235,14 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     return 'Could not reach ' + provider + '. Try again later.';
   }
 
+  let awaitingProvider;
+  function refreshProvider() {
+    if (!awaitingProvider || doc.hidden || !host || state.path !== '/integrations' || dialog.open) return;
+    const scope = awaitingProvider;
+    awaitingProvider = null;
+    if (scope === scopeKey() && state.user === api.context()?.user) loadPage(true);
+  }
+
   async function connectProvider(provider) {
     const workspace = state.workspace.id;
     const routes = {github:'https://github.com/login/oauth/authorize', slack:'https://slack.com/oauth/v2/authorize',
@@ -1156,6 +1255,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       if (url.origin + url.pathname !== routes[provider] || url.username || url.password || !url.searchParams.get('state'))
         throw new Error('Invalid authorization destination');
       clearWorkspaceReads(state.user,workspace);
+      if (state.path === '/integrations') awaitingProvider = scopeKey();
       location.assign(url.href);
     } catch (error) {
       showMessage(providerError(({github:'GitHub',slack:'Slack',google_drive:'Google Drive'})[provider],error));
@@ -1197,10 +1297,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       form(phone ? 'New channel' : 'New discussion', 'Start a conversation with your workspace.', field(phone ? 'Channel name' : 'Title', 'name', { required: true, max: 80 }) + field('Message', 'content', { type: 'textarea', required: true, max: 6000 }), phone ? 'Create channel' : 'Post discussion', async values => {
         const channel = await request(resource('channels'), { method: 'POST', body: { name: values.get('name').trim() } });
         try {
-          await request(resource(`channels/${encodeURIComponent(channel.id)}/messages`), { method: 'POST', body: { content: values.get('content').trim(), client_nonce: crypto.randomUUID() } });
+          await request(resource(`channels/${encodeURIComponent(channel.id)}/messages`), { method: 'POST', body: { content: values.get('content').trim(), mentions: mentionPayload(formMentions, values.get('content')), client_nonce: crypto.randomUUID() } });
         } catch (error) {
           const route = data.route('/conversations', channel.id);
           drafts.set(routeKey(route), values.get('content'));
+          draftMentions.set(routeKey(route), new Map(formMentions));
           navigate(route);
           showMessage('The discussion was created. The first message is saved as a draft.');
           return;
@@ -1246,6 +1347,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       const body = Object.fromEntries(Array.from(values, ([key, value]) => [key, String(value).trim() || null]));
       const priority = body.priority;
       delete body.priority;
+      if (path === '/decisions') body.mentions = mentionPayload(formMentions, [body.description, body.decision_reason].join('\n'));
       if (!existing) body.client_nonce = nonce;
       const saved = await request(resource(model.resource) + (existing ? '/' + encodeURIComponent(existing.id) : ''), { method: existing ? 'PATCH' : 'POST', body });
       if (priority && saved?.id) {
@@ -1342,6 +1444,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const current = pageRequest;
     const scope = scopeKey();
     const content = state.draft.trim();
+    const mentionKey = routeKey(state.route);
+    const mentions = mentionPayload(draftMentions.get(mentionKey) || [], content);
     const { route, user, workspace } = state;
     state.busy = true;
     render();
@@ -1352,7 +1456,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         if (current !== pageRequest) return;
         if (file?.id) links.push({ entity_type: 'file', entity_id: file.id, label: (file.file_name || attachment.name).slice(0,160) });
       }
-      const message = await request(resource(`channels/${encodeURIComponent(conversation)}/messages`), { method: 'POST', body: { content, ...(thread ? {parent_message_id:thread} : {}), context_links: links, client_nonce: crypto.randomUUID() } });
+      const message = await request(resource(`channels/${encodeURIComponent(conversation)}/messages`), { method: 'POST', body: { content, mentions, ...(thread ? {parent_message_id:thread} : {}), context_links: links, client_nonce: crypto.randomUUID() } });
+      draftMentions.delete(mentionKey);
       saveDraft('', route, user, workspace?.id);
       if (current !== pageRequest || scope !== scopeKey() || conversation !== state.channel?.id) return;
       if (phone && !thread) markChannelSeen(state.channel, [message]);
@@ -1502,6 +1607,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   }
 
   async function click(event) {
+    if (event.target.matches?.('textarea')) suggestMentions(event.target);
     const link = event.target.closest?.('a.settings-link');
     if (phone && link) {
       const path = new URL(link.href).pathname;
@@ -1539,7 +1645,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           break;
         case 'mobile-control-inbox': await openMobileControl('/inbox'); break;
         case 'older-messages': await refreshChat(true); break;
-        case 'workspace': switchWorkspace(value); break;
+        case 'workspace': switchWorkspace(value, !!target.closest('.workspace-switcher')); break;
         case 'workspace-expand': {
           const children = root.getElementById(target.getAttribute('aria-controls'));
           children.hidden = !children.hidden;
@@ -1547,7 +1653,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           if (!children.hidden) children.firstElementChild?.scrollIntoView({ block: 'nearest' });
           break;
         }
-        case 'switch': switcher(target); break;
+        case 'switch': switcher(); break;
         case 'collapse': state.collapsed = !state.collapsed; render(); root.querySelector('[data-action="collapse"]')?.focus(); break;
         case 'close': closeDialog(); break;
         case 'app-update':
@@ -1635,9 +1741,18 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'slack-confirm': {
           const {team,channel,confirmation} = state.slack;
           const workspace = state.workspace.id;
-          form('Connect Slack?', 'Use ' + channel + ' in ' + team + ' for ' + state.workspace.name + '? This replaces any current channel.', '', 'Connect', async () => {
+          form('Connect Slack?', 'Use ' + channel + ' in ' + team + ' for ' + state.workspace.name + '? This replaces the current channel and sends task and decision updates without titles or message text.', '', 'Connect', async () => {
             if (workspace !== state.workspace?.id) return;
             await request('/integrations/slack/confirm?workspace_id=' + encodeURIComponent(workspace),{method:'POST',body:{confirmation}});
+            await loadPage(true);
+          });
+          break;
+        }
+        case 'github-disconnect': {
+          const workspace = state.workspace.id;
+          form('Disconnect GitHub?', 'Remove the connection from this workspace. Imported issues will remain visible.', '', 'Disconnect', async () => {
+            if (workspace !== state.workspace?.id) return;
+            await request(data.integration(workspace,'connection'),{method:'DELETE'});
             await loadPage(true);
           });
           break;
@@ -1648,6 +1763,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
             await loadPage(true);
           });
           break;
+        case 'mention-start': {
+          const input = target.form.querySelector('#draft');
+          const prefix = input.selectionStart && !/\s$/.test(input.value.slice(0,input.selectionStart)) ? ' @' : '@';
+          if (input.value.length + prefix.length > input.maxLength) break;
+          input.focus();
+          input.setRangeText(prefix,input.selectionStart,input.selectionEnd,'end');
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+          break;
+        }
         case 'create': await recordForm(state.path); break;
         case 'create-workspace': await recordForm('/workspace'); break;
         case 'edit': await recordForm(state.path, selectedRecord()); break;
@@ -1733,11 +1857,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'github-sync': {
           const workspace = state.workspace.id;
           const repositories = await request(data.integration(workspace, 'repositories'));
-          const options = data.array(repositories).map(repo => [repo.full_name, repo.full_name]);
+          if (state.workspace?.id !== workspace || state.path !== '/integrations') break;
+          const options = data.array(repositories).map(repo => [repo.full_name + (repo.private ? ' (private)' : ''), repo.full_name]);
           if (!options.length) { showMessage('No repositories are available to sync.'); break; }
-          form('Retry sync', 'Choose a GitHub repository.', field('Repository', 'repository', { options, required: true }), 'Sync', async values => {
-            await request(data.integration(workspace, 'sync') + '&repository=' + encodeURIComponent(values.get('repository')), { method: 'POST' });
-            loadPage();
+          form('Sync repository', 'Issue titles and descriptions will be visible to every workspace member, including issues from private repositories.', field('Repository', 'repository', { options, required: true }), 'Sync', async values => {
+            if (workspace !== state.workspace?.id) return;
+            const result = await request(data.integration(workspace, 'sync') + '&state=all&repository=' + encodeURIComponent(values.get('repository')), { method: 'POST' });
+            if (workspace !== state.workspace?.id) return;
+            showMessage('Synced ' + result.synced + ' issues.');
+            navigate('/github');
           });
           break;
         }
@@ -1761,8 +1889,122 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (prompts) prompts.hidden = !!field.value.trim();
   }
 
+  // Only explicit selections in this workspace and draft can generate notifications.
+  const draftMentions = new Map();
+  const formMentions = new Map();
+  let picker;
+
+  function mentionsFor(input) {
+    if (input.id !== 'draft') return formMentions;
+    const key = routeKey(state.route);
+    if (!draftMentions.has(key)) draftMentions.set(key, new Map());
+    return draftMentions.get(key);
+  }
+
+  function mentionPayload(selection, text) {
+    const labels = new Set(Array.from(text.matchAll(/(?:^|\s)@([\p{L}\p{N}_.-]+)/gu), match => match[1].replace(/[.]+$/, '')));
+    for (const label of selection.keys()) if (!labels.has(label)) selection.delete(label);
+    return [...new Set(selection.values())].map(user_id => ({ user_id }));
+  }
+
+  function closeMentions() {
+    if (!picker) return;
+    picker.list.remove();
+    for (const attr of ['aria-controls','aria-activedescendant','aria-autocomplete']) picker.input.removeAttribute(attr);
+    picker = null;
+  }
+
+  function positionMentions() {
+    if (!picker) return;
+    const {input, list} = picker;
+    const box = input.getBoundingClientRect();
+    const height = window.visualViewport?.height || innerHeight;
+    const width = Math.min(350, innerWidth - 24);
+    const above = box.top > height - box.bottom;
+    const space = above ? box.top : height - box.bottom;
+    list.style.width = width + 'px';
+    list.style.maxHeight = Math.max(56, Math.min(260, space - 18)) + 'px';
+    list.style.left = Math.max(12, Math.min(box.left, innerWidth - width - 12)) + 'px';
+    list.style.top = (above ? Math.max(6,box.top - list.offsetHeight - 6) : box.bottom + 6) + 'px';
+  }
+
+  function chooseMention(index) {
+    const {input, people, start, end} = picker;
+    const person = people[index];
+    if (!person || !input.isConnected || api.context()?.user !== state.user) return;
+    const name = person.handle || person.full_name || person.email || '';
+    const label = name.trim().replace(/^@/, '').split(/[\s@]/)[0].replace(/[^\p{L}\p{N}_.-]/gu, '')
+      .replace(/^[_.-]+|[_.-]+$/g, '').slice(0,40) || person.avatar_label?.[0] || 'U';
+    const replacement = '@' + label + ' ';
+    if (input.value.length + replacement.length - (end-start) > input.maxLength) return showMessage('This mention exceeds the character limit.');
+    closeMentions();
+    input.focus({preventScroll:true});
+    input.setRangeText(replacement, start, end, 'end');
+    if (input.id !== 'draft' || state.path === '/conversations') mentionsFor(input).set(label, person.user_id);
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  }
+
+  function highlightMention(index) {
+    const {list,input} = picker;
+    const choices = list.querySelectorAll('[role="option"]');
+    if (!choices.length) return;
+    picker.index = (index + choices.length) % choices.length;
+    choices.forEach((el,i) => el.setAttribute('aria-selected', String(i === picker.index)));
+    input.setAttribute('aria-activedescendant', choices[picker.index].id);
+    choices[picker.index].scrollIntoView({block:'nearest'});
+  }
+
+  async function suggestMentions(input) {
+    closeMentions();
+    if (!state.workspace || !input.matches('textarea#draft, textarea[data-mentions]') || input.selectionStart !== input.selectionEnd) return;
+    const end = input.selectionStart;
+    const match = input.value.slice(0,end).match(/(?:^|\s)@([\p{L}\p{N}_.-]{0,40})$/u);
+    if (!match || root.activeElement !== input) return;
+    const query = match[1].toLowerCase();
+    const list = doc.createElement('div');
+    list.id = 'mention-options';
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label','Teammates');
+    list.textContent = 'Finding teammates…';
+    const current = picker = {input,list,start:end-match[1].length-1,end,people:[],index:0};
+    (input.closest('dialog') || root).append(list);
+    input.setAttribute('aria-controls',list.id);
+    input.setAttribute('aria-autocomplete','list');
+    list.addEventListener('mousedown', event => event.preventDefault());
+    list.addEventListener('click', event => {
+      const option = event.target.closest('[role="option"]');
+      if (option && current === picker) chooseMention(Number(option.dataset.index));
+    });
+    positionMentions();
+    const scope = scopeKey();
+    try {
+      const people = data.array(await request(resource('members')));
+      if (picker !== current || !input.isConnected || scope !== scopeKey() || api.context()?.user !== state.user) return;
+      current.people = people.filter(person => person.user_id && (!query || [person.full_name,person.handle,person.email,person.operational_label]
+        .some(value => value && value.toLowerCase().includes(query))));
+      list.innerHTML = current.people.map((person,i) => {
+        const name = person.full_name || person.handle || person.email || 'Workspace member';
+        const detail = person.handle ? '@' + person.handle.replace(/^@/,'') : person.email;
+        return '<div role="option" id="teammate-' + i + '" data-index="' + i + '">' + v.authorPhoto(name, person.avatar_url) +
+          '<span><strong>' + v.escape(name) + '</strong><small>' + v.escape(detail || person.operational_label) + '</small></span></div>';
+      }).join('') || '<span role="status">No matching teammates</span>';
+      highlightMention(0);
+    } catch {
+      if (picker === current) list.textContent = 'Could not load teammates. Type @ to retry.';
+    }
+    positionMentions();
+  }
+
   function input(event) {
     const target = event.target;
+    if (target.matches?.('textarea#draft, textarea[data-mentions]')) {
+      const selection = target.id === 'draft' ? draftMentions.get(routeKey(state.route)) : formMentions;
+      if (selection?.size) {
+        const text = target.id === 'draft' ? target.value : Array.from(target.form.querySelectorAll('[data-mentions]'), el => el.value).join('\n');
+        mentionPayload(selection, text);
+      }
+      suggestMentions(target);
+    }
     if (target.id === 'draft') {
       state.draft = target.value;
       if (phone) fitDraft(target);
@@ -1783,6 +2025,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       feed.scrollTop = 0;
     }
     if (target.id === 'search') { state.query = target.value; resetSearch(); }
+    if (target.id === 'workspace-query') paintWorkspaces();
     if (target.id === 'palette-query') paletteItems(target.value);
   }
 
@@ -1841,6 +2084,17 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       event.preventDefault(); event.stopImmediatePropagation(); navigate('/chat'); return;
     }
     const active = root.activeElement;
+    if (picker && active === picker.input && !event.isComposing) {
+      if (['Escape','ArrowDown','ArrowUp','Enter'].includes(event.key)) {
+        event.preventDefault();
+        if (event.key === 'Escape') closeMentions();
+        else if (event.key === 'Enter' && picker.people.length) chooseMention(picker.index);
+        else if (event.key === 'Enter') closeMentions();
+        else highlightMention(picker.index + (event.key === 'ArrowDown' ? 1 : -1));
+        return;
+      }
+      if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) closeMentions();
+    }
     if ((!phone || mod) && active?.id === 'draft' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       if (state.draft.trim() && !state.streaming && !state.busy) active.form.requestSubmit();
@@ -1971,12 +2225,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     window.addEventListener('storage', checkSession);
     window.addEventListener('omnix-auth-change', checkSession);
     window.addEventListener('keydown', keyboard, true);
+    window.visualViewport?.addEventListener('resize', positionMentions);
     window.addEventListener('offline', () => { online = false; render(); });
     window.addEventListener('online', () => {
       online = true;
       if (phone && session) bootstrap(api.context() || session);
       else loadPage();
     });
+    window.addEventListener('focus', refreshProvider);
+    if (!resume) doc.addEventListener('visibilitychange', refreshProvider);
     if (resume) doc.addEventListener('visibilitychange', () => {
       if (state.path === '/dashboard' || (state.path === '/chat' && !state.thread) || state.path === '/more') return;
       if (!doc.hidden && host && api.context()?.user === state.user && !state.streaming && !state.busy) loadPage();
@@ -1985,6 +2242,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     reduced.addEventListener('change', () => { if (host) applyTheme(); });
   }
 
+  warmStartup();
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
 }

@@ -14,8 +14,10 @@ function desktopViews(icons) {
   const badge = text => `<span class="badge ${statusStyle[text] || ''}">${escape(text)}</span>`;
   const state = (symbol, title, text, action = '') => `<div class="state">${icon(symbol)}<h2>${escape(title)}</h2><p>${escape(text)}</p>${action}</div>`;
   const notice = (title, text, kind = '') => `<div class="notice ${kind}" role="status"><strong>${escape(title)}</strong>${text ? `<p>${escape(text)}</p>` : ''}</div>`;
-  const date = value => value && !Number.isNaN(Date.parse(value)) ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(value.length === 10 ? value + 'T12:00:00' : value)) : '—';
-  const time = value => value && !Number.isNaN(Date.parse(value)) ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(value)) : '';
+  const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const date = value => value && !Number.isNaN(Date.parse(value)) ? dateFormat.format(new Date(value.length === 10 ? value + 'T12:00:00' : value)) : '—';
+  const time = value => value && !Number.isNaN(Date.parse(value)) ? timeFormat.format(new Date(value)) : '';
   function safeURL(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
     try {
@@ -26,6 +28,11 @@ function desktopViews(icons) {
   }
 
   const profilePhoto = value => /^data:image\/(?:png|jpeg|webp);base64,/.test(value) ? value : safeURL(value);
+  function authorPhoto(name, value) {
+    const src = profilePhoto(value);
+    return '<span class="author-photo">' + avatar(name) + (src ? '<img alt="" loading="lazy" referrerpolicy="no-referrer" src="' + escape(src) + '">' : '') + '</span>';
+  }
+
 
   const groups = [
     ['', [['Home', '/dashboard', 'House'], ['New chat', '/chat', 'SquarePen'], ['Search', '/search', 'Search'], ['Inbox', '/notifications', 'Inbox']]],
@@ -34,6 +41,58 @@ function desktopViews(icons) {
   ];
   const labels = Object.fromEntries(groups.flatMap(([, items]) => items.map(([label, path]) => [path, label])));
   Object.assign(labels, { '/history': 'Conversations', '/workspace': 'Workspaces', '/settings': 'Settings', '/github': 'GitHub issues' });
+
+  // Keep the live navigation around a non-interactive, named loading region.
+  const bar = (kind = '') => `<span class="sk-bar ${kind}" aria-hidden="true"></span>`;
+  const skTitle = `<div class="sk-title">${bar('sk-heading')}${bar()}</div>`;
+  const skTools = `<div class="tools">${bar('sk-chip').repeat(3)}</div>`;
+  const skComposer = `<div class="composer sk-composer">${bar()}<div class="row spread">${bar('sk-chip')}${bar('sk-send')}</div></div>`;
+  const skRow = `<div class="record-row row">${bar('sk-icon')}<div class="grow">${bar()}${bar('sk-meta')}</div>${bar('sk-tail')}</div>`;
+  const skList = count => `<div class="card record-list">${skRow.repeat(count)}</div>`;
+  const skeleton = (label, body, layout = '') =>
+    `<div class="skeleton ${layout}" role="status" aria-label="Loading ${escape(label)}">${body}</div>`;
+  const loadingList = label => skeleton(label, skList(3));
+
+  function loadingPage(view, record) {
+    const { path, phone } = view;
+    const params = new URL(view.route, location.origin).searchParams;
+    const start = path === '/chat' && !params.has('conversation');
+    const label = path === '/chat' && !start ? 'conversation' : labels[path] || 'workspace';
+    const page = (body, layout = 'content') => skeleton(label, body, layout);
+    if (phone && (start || path === '/dashboard')) {
+      const prompts = `<div class="row">${bar('sk-icon')}${bar()}</div>`.repeat(3);
+      return page(`<div class="phone-body chat-welcome"><div class="welcome-copy">${mark}${bar('sk-heading')}</div><div class="prompt-list">${prompts}</div></div>${skComposer}`, 'phone-chat');
+    }
+    if (path === '/dashboard' || start) {
+      const column = `<section>${bar('sk-section')}${skList(3)}</section>`;
+      const columns = `<div class="two">${column.repeat(2)}</div>`;
+      return page(skTitle + skComposer + skTools + (start ? '' : columns), start ? 'content chat-start' : 'content home');
+    }
+    if (path === '/chat' || (path === '/conversations' && (!phone || params.has('id')))) {
+      const messages = `<div class="sk-messages">${skRow.repeat(3)}</div>`;
+      if (path === '/conversations' && !phone) {
+        return page(`<aside>${bar('sk-section')}${skList(5)}</aside><section class="content">${skTitle}${messages}${skComposer}</section>`, 'discussion');
+      }
+      return page(`<main>${skTitle}${messages}${skComposer}</main>`, 'chat-layout');
+    }
+    if (path === '/analytics') {
+      if (phone) return page(skTitle + skTools + bar('sk-chart') + skList(3));
+      const metric = `<div class="metric">${bar()}${bar('sk-heading')}</div>`;
+      return page(skTitle + `<div class="metrics">${metric.repeat(3)}</div>` + bar('sk-chart'));
+    }
+    if (record?.resource && params.has('id')) {
+      return page(skTitle + skTools + `<div class="detail"><div class="stack">${skTitle.repeat(2)}</div>${skList(3)}</div>`, 'content record-detail');
+    }
+    if (record && !phone) {
+      const cells = tag => `<tr>${`<${tag}>${bar()}</${tag}>`.repeat(record.columns.length)}</tr>`;
+      const table = `<div class="table-wrap" aria-hidden="true"><table><thead>${cells('th')}</thead><tbody>${cells('td').repeat(6)}</tbody></table></div>`;
+      return page(skTitle + skTools + `<div class="toolbar row spread">${bar('sk-chip').repeat(2)}</div>` + table);
+    }
+    if (path === '/search' && phone) return page(bar('sk-field') + skList(4));
+    if (path === '/integrations') return page(skTitle + `<div class="stack">${skList(1).repeat(2)}</div>`);
+    const field = ['/search', '/conversations'].includes(path) ? bar('sk-field') : '';
+    return page(skTitle + field + skTools + skList(6));
+  }
 
   function shell(view, body) {
     const { path, workspace, profile, recents, unread, collapsed } = view;
@@ -65,6 +124,7 @@ function desktopViews(icons) {
   }
 
   function composer(view, mode = 'new') {
+    const mention = button('@', 'mention-start', '', 'plain mention-start', false, 'aria-label="Mention a teammate" title="Mention a teammate"');
     const title = view.phone && mode === 'reply' ? (view.threadRoot ? 'Reply in thread' : 'Message #' + view.channel.name) : mode === 'reply' ? `Reply to ${view.channel?.name || 'discussion'}…` : mode === 'follow' ? 'Ask a follow-up…' : `Ask about ${view.workspace?.name || 'your workspace'}…`;
     if (view.phone) {
       const send = view.streaming ? button('Stop', 'stop', 'X', 'primary', true) : `<button type="submit" class="primary icon" aria-label="Send" ${view.draft.trim() && !view.busy ? '' : 'disabled'}>${icon('ArrowUp')}</button>`;
@@ -73,17 +133,21 @@ function desktopViews(icons) {
       return `<div class="mobile-composer"><form id="composer">
         ${files ? '<div class="file-strip">' + files + '</div>' : ''}
         <textarea id="draft" rows="1" aria-label="${escape(title)}" placeholder="${escape(title)}" maxlength="${mode === 'reply' ? 6000 : 12000}">${escape(view.draft)}</textarea>
-        <div class="row">${button('Attach file', 'attach', 'Plus', 'plain', true)}${modePicker}${send}</div>
+        <div class="row">${button('Attach file', 'attach', 'Plus', 'plain', true)}${mention}${modePicker}${send}</div>
         <input type="file" id="attach" hidden>
       </form></div>`;
     }
-    return `<form class="composer" id="composer"><textarea id="draft" aria-label="${escape(title)}" placeholder="${escape(title)}" maxlength="12000">${escape(view.draft)}</textarea><div class="row spread">${tools(button('Attach file', 'attach', 'Paperclip', 'plain', true), mode === 'reply' ? '' : button(view.contextLabel || 'Workspace context', 'context', 'Folder', 'plain') + button(view.modeLabel || 'Auto', 'model', '', 'plain'), ...view.attachments.map((file, index) => button(file.name, 'detach:' + index, 'X', 'plain')))}${view.streaming ? button('Stop', 'stop', 'X') : `<button type="submit" class="primary" ${view.draft.trim() && !view.busy ? '' : 'disabled'}>${icon('ArrowUp')}Send</button>`}</div><input type="file" id="attach" hidden></form>`;
+    return `<form class="composer" id="composer"><textarea id="draft" aria-label="${escape(title)}" placeholder="${escape(title)}" maxlength="12000">${escape(view.draft)}</textarea><div class="row spread">${tools(button('Attach file', 'attach', 'Paperclip', 'plain', true), mention, mode === 'reply' ? '' : button(view.contextLabel || 'Workspace context', 'context', 'Folder', 'plain') + button(view.modeLabel || 'Auto', 'model', '', 'plain'), ...view.attachments.map((file, index) => button(file.name, 'detach:' + index, 'X', 'plain')))}${view.streaming ? button('Stop', 'stop', 'X') : `<button type="submit" class="primary" ${view.draft.trim() && !view.busy ? '' : 'disabled'}>${icon('ArrowUp')}Send</button>`}</div><input type="file" id="attach" hidden></form>`;
   }
 
   const starters = () => tools(button('Summarize release readiness', 'starter'), go('Find a past decision', '/decisions'), go('Review open action items', '/tasks'));
-  function home(view) {
-    const list = items => `<div class="card record-list">${items.map(item => row(item.title, item.subtitle, item.icon, 'nav:' + item.route)).join('')}</div>`;
-    return `<main class="content home">${heading(`${view.workspace.name} workspace`, 'Pick up a conversation, ask a question, or review what needs your attention.')}${composer(view)}${starters()}<div class="two"><section><h2>Continue working</h2>${view.work.length ? list(view.work) : '<p>No recent work yet.</p>'}</section><section><h2>Needs attention</h2>${view.attention.length ? list(view.attention) : '<p>You’re caught up.</p>'}</section></div></main>`;
+  function home(view, loading = false) {
+    const section = (title, items, empty) => {
+      const rows = items.map(item => row(item.title, item.subtitle, item.icon, 'nav:' + item.route)).join('');
+      const body = rows ? `<div class="card record-list">${rows}</div>` : loading ? loadingList(title) : `<p>${empty}</p>`;
+      return `<section><h2>${title}</h2>${body}</section>`;
+    };
+    return `<main class="content home">${heading(`${view.workspace.name} workspace`, 'Pick up a conversation, ask a question, or review what needs your attention.')}${composer(view)}${starters()}<div class="two">${section('Continue working', view.work, 'No recent work yet.')}${section('Needs attention', view.attention, 'You’re caught up.')}</div></main>`;
   }
 
   function newChat(view) {
@@ -137,7 +201,7 @@ function desktopViews(icons) {
   }
 
   function discussions(view) {
-    return `<div class="discussion"><aside><h2>Discussions</h2>${segments(['All', 'Unread'], view.tab || 'All')}<div class="stack">${view.channels.map(channel => `<button type="button" class="channel ${channel.id === view.channel?.id ? 'selected' : 'plain'}" data-action="nav:/conversations?id=${escape(encodeURIComponent(channel.id))}"><strong>${escape(channel.name)}</strong><small>${escape(channel.last_message_author_name || '')}${channel.last_message_author_name && channel.last_message_at ? ' · ' : ''}${channel.last_message_at ? date(channel.last_message_at) : escape(channel.purpose || '')}</small></button>`).join('')}</div></aside><section class="content">${heading(view.channel?.name || 'Discussions', view.workspace.name + (view.channel ? ` · ${view.messages.length} ${view.messages.length === 1 ? 'reply' : 'replies'}` : ''))}${view.channel ? `<div class="transcript">${view.messages.map(message => `<article class="row">${avatar(message.author_name)}<div><strong>${escape(message.author_name || 'Workspace member')}</strong> <small>${time(message.created_at)}</small><p>${escape(message.content)}</p></div></article>`).join('') || '<p>No messages yet.</p>'}</div>${composer(view, 'reply')}` : state('MessagesSquare', 'No discussions yet', 'Start a conversation with your workspace.')}</section></div>`;
+    return `<div class="discussion"><aside><h2>Discussions</h2>${segments(['All', 'Unread'], view.tab || 'All')}<div class="stack">${view.channels.map(channel => `<button type="button" class="channel ${channel.id === view.channel?.id ? 'selected' : 'plain'}" data-action="nav:/conversations?id=${escape(encodeURIComponent(channel.id))}"><strong>${escape(channel.name)}</strong><small>${escape(channel.last_message_author_name || '')}${channel.last_message_author_name && channel.last_message_at ? ' · ' : ''}${channel.last_message_at ? date(channel.last_message_at) : escape(channel.purpose || '')}</small></button>`).join('')}</div></aside><section class="content">${heading(view.channel?.name || 'Discussions', view.workspace.name + (view.channel ? ` · ${view.messages.length} ${view.messages.length === 1 ? 'reply' : 'replies'}` : ''))}${view.channel ? `<div class="transcript">${view.messages.map(message => `<article class="row">${authorPhoto(message.author_name, message.author_avatar_url || (message.author_user_id === view.user && view.profile?.avatar_url))}<div><strong>${escape(message.author_name || 'Workspace member')}</strong> <small>${time(message.created_at)}</small><p>${escape(message.content)}</p></div></article>`).join('') || '<p>No messages yet.</p>'}</div>${composer(view, 'reply')}` : state('MessagesSquare', 'No discussions yet', 'Start a conversation with your workspace.')}</section></div>`;
   }
 
   function search(view) {
@@ -146,7 +210,7 @@ function desktopViews(icons) {
 
   function searchResults(view, results, pending, error) {
     if (error) return state('Search', 'Search is unavailable', error, button('Retry', 'search-retry'));
-    if (pending) return '<p role="status">Searching…</p>';
+    if (pending) return loadingList('search results');
     if (!results.length) return state('Search', view.query ? `No results for “${view.query}”` : 'Search this workspace', view.query ? 'Try another query or clear your filters.' : '', view.filter ? button('Clear filters', 'clear-filter') : '');
     return `<div class="card record-list">${results.map(item => row(item.title, item.preview || item.context, '', 'nav:' + item.route, tools(badge(item.label), `<small>${date(item.updated_at || item.created_at)}</small>`))).join('')}</div>`;
   }
@@ -161,10 +225,37 @@ function desktopViews(icons) {
     return `<main class="content">${heading('Workspaces', 'Choose where to work or manage an existing workspace.', button('Create workspace', 'create', 'Plus', 'primary'))}<div class="card record-list">${view.workspaces.map(item => row(item.name, item.organization, 'Folder', 'workspace:' + item.id, item.id === view.workspace?.id ? badge('Current workspace') : '')).join('')}</div></main>`;
   }
 
+  function providerInfo(view, key) {
+    const connection = view[key];
+    const github = key === 'github';
+    const name = github ? 'GitHub' : 'Slack';
+    const graphic = github ? 'Github' : 'MessagesSquare';
+    if (connection?.error) return { name, graphic, text:connection.error, status:'Unavailable', action:'integration-refresh', label:'Retry' };
+    if (connection?.configured === false) return {name, graphic, text:'Ask your server administrator to configure ' + name + ' OAuth.', status:'Setup required'};
+    if (connection?.confirmation) return {name, graphic, text:connection.team + ' · ' + connection.channel, status:'Pending', action:'slack-confirm', label:'Confirm channel'};
+    if (connection?.connected) {
+      const text = github ? connection.github_login : [connection.team,connection.channel].filter(Boolean).join(' · ');
+      return {name,graphic,text,status:'Connected',action:github ? 'nav:/github' : connection.can_disconnect ? 'slack-manage' : '',label:github ? 'GitHub issues' : 'Disconnect Slack'};
+    }
+    if (connection?.can_connect === false) return {name, graphic, text:'Ask a workspace manager to connect ' + name + '.', status:'Not connected'};
+    return { name, graphic, text:github ? 'Sync issues. GitHub requests read and write access to repositories.' : 'Get task and decision updates in a Slack channel.',
+      status:'Available', action:key + '-connect', label:'Connect ' + name };
+  }
+
+  function githubActions(view) {
+    return (view.github?.can_sync ? button('Sync repository','github-sync','RefreshCw') : '') +
+      (view.github?.can_disconnect ? button('Disconnect GitHub','github-disconnect') : '');
+  }
+
   function integrations(view) {
-    const integration = (name, text, graphic, status, action) => `<div class="card row spread"><div class="row"><span class="icon-bubble">${icon(graphic)}</span><div><h3>${name}</h3><p>${text}</p></div></div>${tools(badge(status), action)}</div>`;
-    const github = view.github;
-    return `<main class="content">${heading('Integrations', 'Connect services that provide context for this workspace.')}<div class="stack">${integration('GitHub', 'Sync repositories and review linked issues.', 'Github', github?.connected ? 'Connected' : 'Available', github?.connected ? go('GitHub issues', '/github') : button('Connect GitHub', 'github-connect', 'Plus'))}${integration('Slack', 'Get Omnix workspace updates in Slack.', 'MessagesSquare', 'Available', button('Connect Slack', 'slack-connect', 'Plus'))}</div>${github?.last_sync_status === 'failed' ? notice('GitHub sync needs attention', 'The latest sync for this repository failed. Reconnect or retry from the integration.', 'warn') + button('Retry sync', 'github-sync', 'RefreshCw') : ''}</main>`;
+    const rows = ['github','slack'].map(key => {
+      const {name,graphic,text,status,action,label} = providerInfo(view,key);
+      return '<div class="card row spread"><div class="row"><span class="icon-bubble">' + icon(graphic) +
+        '</span><div><h3>' + name + '</h3><p>' + escape(text) + '</p></div></div>' +
+        tools(badge(status), action ? button(label,action) : '', key === 'github' ? githubActions(view) : '') + '</div>';
+    });
+    return '<main class="content providers">' + heading('Integrations','Use the same Omnix account in your browser, then return here.',
+      button('Refresh connections','integration-refresh','RefreshCw')) + '<div class="stack">' + rows.join('') + '</div></main>';
   }
 
   function analytics(view) {
@@ -174,5 +265,5 @@ function desktopViews(icons) {
     return `<main class="content analytics">${heading('Analytics', `Review activity in ${view.workspace.name} over the ${view.period.toLowerCase()}.`, button(view.period, 'period', 'Calendar'))}<div class="metrics">${metrics.map(([label, value]) => `<div class="metric"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div><section class="card chart-card"><h2>Tasks completed by week</h2><div class="chart" aria-label="Tasks completed by week"><ol class="chart-scale" aria-hidden="true">${[3, 2, 1, 0].map(i => `<li>${i * step}</li>`).join('')}</ol><div class="chart-bars">${view.weeks.map(({ label, total }) => `<div class="chart-column"><div class="chart-bar" style="--bar-share:${total / max}"><strong>${total}</strong></div><small>${escape(label)}</small></div>`).join('')}</div></div></section></main>`;
   }
 
-  return { escape, icon, button, go, tools, mark, avatar, heading, state, notice, badge, date, safeURL, profilePhoto, labels, groups, shell, composer, home, newChat, answerBody, thread, records, details, discussions, search, searchResults, inbox, workspaces, integrations, analytics };
+  return { escape, icon, button, go, tools, mark, avatar, heading, state, notice, badge, date, time, safeURL, profilePhoto, authorPhoto, labels, groups, shell, loadingPage, loadingList, composer, home, newChat, answerBody, thread, records, details, discussions, search, searchResults, inbox, workspaces, integrations, providerInfo, githubActions, analytics };
 }

@@ -90,13 +90,13 @@ function mobileViews(icons) {
         row('Settings', '', 'Settings', 'nav:/settings'), row('App updates', '', 'Download', 'app-update')]));
   }
 
+  const dayFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
   const author = item => item.creator_name || item.owner_name || 'Workspace member';
   const stamp = item => new Date(item.created_at || item.updated_at);
   function person(item) {
     const name = author(item);
-    const when = stamp(item);
     const index = Array.from(name).reduce((sum, char) => sum + char.codePointAt(0), 0) % 5;
-    const time = Number.isNaN(+when) ? '' : when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const time = base.time(item.created_at || item.updated_at);
     return `<span class="person tone-${index}">${avatar(name)}<strong>${escape(name)}</strong><small>${escape(time)}</small></span>`;
   }
 
@@ -108,7 +108,7 @@ function mobileViews(icons) {
     let lastDay;
     return rows.map(({item, cells, route}) => {
       const when = stamp(item);
-      const day = Number.isNaN(+when) ? '' : when.toLocaleDateString([], {year:'numeric', month:'long', day:'numeric'});
+      const day = Number.isNaN(+when) ? '' : dayFormat.format(when);
       const separator = (!view.sort || view.sort === 'Newest first') && day && day !== lastDay;
       lastDay = day;
       return `${separator ? '<h2 class="day-rule">' + escape(day) + '</h2>' : ''}
@@ -292,17 +292,12 @@ function mobileViews(icons) {
   }
 
   function integrations(view) {
-    const provider = (title, key, image) => {
-      const connection = view[key];
-      const description = connection?.error || (connection?.connected
-        ? [connection.github_login || connection.team, connection.channel].filter(Boolean).join(' · ') || 'Connected'
-        : key === 'github' ? 'Connect repositories and sync issues' : 'Connect a Slack channel');
-      const action = connection?.confirmation ? 'slack-confirm' : connection?.connected ? (key === 'github' ? 'nav:/github' : 'slack-manage') : key + '-connect';
-      return row(title, description, image, action, connection?.confirmation ? badge('Confirm') : connection?.connected ? badge('Connected') : icon('ChevronRight'));
+    const provider = key => {
+      const {name,graphic,text,status,action} = base.providerInfo(view,key);
+      return row(name,text,graphic,action,status === 'Available' ? icon('ChevronRight') : badge(status));
     };
     return content(heading(view.workspace.name,'',button('Refresh connections','integration-refresh','RefreshCw','plain',true)) +
-      card([provider('GitHub','github','Github'),provider('Slack','slack','MessagesSquare')]) +
-      (view.github?.can_sync ? button('Sync repository','github-sync') : '') +
+      card([provider('github'),provider('slack')]) + base.githubActions(view) +
       '<p>Use the same Omnix account in your browser, then return here to check the connection.</p>');
   }
 
@@ -355,7 +350,7 @@ function mobileViews(icons) {
         : state('Inbox', 'You’re caught up', 'New activity will appear here.')));
   }
 
-  const clock = value => Date.parse(value) ? new Date(value).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) : '';
+  const clock = base.time;
   const channelRoute = id => '/conversations?id=' + encodeURIComponent(id);
   const topicMatches = (channel,query) => [channel.name, channel.purpose, channel.last_message_preview]
     .some(text => text?.toLowerCase().includes(query));
@@ -404,7 +399,7 @@ function mobileViews(icons) {
       const grouped = !newDay && previous.id === id && when - previous.when < 300000 && !(view.threadRoot && index === 1);
       previous = {day,id,when};
       const divider = newDay && Number.isFinite(+when) ? '<div class="day-rule">' +
-        (day === new Date().toDateString() ? 'Today' : escape(when.toLocaleDateString([], {month:'long',day:'numeric',year:'numeric'}))) + '</div>' : '';
+        (day === new Date().toDateString() ? 'Today' : escape(dayFormat.format(when))) + '</div>' : '';
       const header = grouped ? '' : photoBadge(name,item.author_avatar_url || (mine && view.profile?.avatar_url)) +
         '<header><strong>' + escape(name) + '</strong><time>' + escape(clock(item.created_at)) + '</time></header>';
       const count = item.thread_reply_count || 0;
