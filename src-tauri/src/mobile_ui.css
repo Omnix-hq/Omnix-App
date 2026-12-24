@@ -301,3 +301,13 @@
 :host([data-platform][data-theme="dark"]) .member-role.gold { color:#ffdc88; background:#47381c; }
 :host([data-platform][data-theme="dark"]) .member-role.blue { color:#b4d3ff; background:#213954; }
 :host([data-platform][data-theme="dark"]) .member-role.gray { color:#dbdce2; background:#36373e; }
+
+.phone .skeleton .welcome-copy .sk-heading { width:min(78%, 225px); margin:14px auto 0; }
+.phone .skeleton .prompt-list { width:260px; }
+.phone .skeleton .prompt-list .row { min-height:44px; gap:14px; }
+.phone .skeleton .prompt-list .sk-icon { width:19px; height:19px; }
+.phone .skeleton .prompt-list .row:nth-child(2) .sk-bar:last-child { width:80%; }
+.phone .skeleton .sk-composer { width:min(calc(100% - 24px), 646px); height:106px; margin:6px auto 12px; background:var(--soft); border-radius:26px; }
+.phone .skeleton .sk-send { width:40px; height:40px; border-radius:50%; }
+.phone .skeleton .sk-chip { height:27px; border-radius:14px; }
+.phone .skeleton .sk-messages { padding:8px 16px; }
