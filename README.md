@@ -21,6 +21,12 @@ Keep the same package ID and signing identity for in-place updates. A developmen
 
 Omnix gives engineering teams one workspace for technical documents, discussions, decisions, and tasks. Search your team's sources, ask questions about them, and open the evidence behind an answer. On Android and iOS, switch to **Omux** to work with terminal sessions running on your Mac.
 
+## Spark desktop preview
+
+In a desktop build from this branch, sign in and open **Spark** in the sidebar. Add a goal and up to five public HTTPS pages. Check them once or daily while Omnix is running, then review which responses changed. Spark stores the results locally without saving page bodies.
+
+Signing out locks the panel. Scheduled checks can continue while the app is running. Pause or cancel a task to stop its checks. See the [Spark guide](docs/spark.md) for source restrictions, storage and expiry.
+
 ## Paired code review preview
 
 On a compatible Mac preview, open **GitHub** or **Changes**, review the selected results and choose **Share with phone**. All currently paired devices with access to that workspace can read this snapshot for ten minutes. Stop sharing prevents new reads. It does not erase copies.

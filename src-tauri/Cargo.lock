@@ -2226,10 +2226,13 @@ dependencies = [
  "ring",
  "rustls",
  "semver",
+ "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tiny_http",
+ "tokio",
  "uuid",
  "webpki-roots",
 ]

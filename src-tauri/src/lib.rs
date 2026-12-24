@@ -7,6 +7,8 @@ mod app_update;
 mod chrome_auth;
 #[cfg(desktop)]
 mod desktop_auth;
+#[cfg(desktop)]
+mod spark;
 #[cfg(target_os = "ios")]
 mod ios;
 
@@ -120,6 +122,23 @@ fn integration_authorization(url: &Url) -> bool {
         && url.query_pairs().any(|(key, value)| key == "state" && !value.is_empty())
 }
 
+#[cfg(desktop)]
+fn workspace_origin(url: &Url) -> bool {
+    url.origin() == Url::parse(HOME_URL).expect("workspace URL").origin()
+}
+
+#[cfg(desktop)]
+fn spark_workspace_page(url: &Url) -> bool {
+    workspace_origin(url)
+        && (matches!(
+            url.path(),
+            "/dashboard" | "/chat" | "/search" | "/notifications" | "/conversations" |
+            "/decisions" | "/tasks" | "/initiatives" | "/sources" | "/integrations" |
+            "/team" | "/analytics" | "/history" | "/workspace" | "/settings" | "/github" |
+            "/files" | "/mentions" | "/onboarding"
+        ) || url.path().starts_with("/settings/"))
+}
+
 fn requires_system_browser(url: &Url) -> bool {
     url.host_str() == Some("accounts.google.com")
 }
@@ -214,7 +233,24 @@ fn sign_in_with_chrome(app: tauri::AppHandle, challenge: String) {
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.manage(desktop_auth::DesktopSignIn::default());
+    let builder = {
+        let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            spark::spark_lock,
+            spark::spark_request,
+            spark::spark_status,
+            spark::spark_open_source,
+        ];
+        builder
+            .manage(desktop_auth::DesktopSignIn::default())
+            .invoke_handler(move |invoke| {
+                if invoke.message.command() == "spark_open" {
+                    spark::spark_open(invoke);
+                    true
+                } else {
+                    commands(invoke)
+                }
+            })
+    };
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
         tauri::plugin::Builder::<_, ()>::new("browser-workspace")
@@ -232,6 +268,8 @@ pub fn run() {
     );
     builder
         .setup(|app| {
+            #[cfg(desktop)]
+            spark::Spark::init(app.handle());
             let mut config = app
                 .config()
                 .app
@@ -254,7 +292,10 @@ pub fn run() {
                     #[cfg(any(desktop, mobile))]
                     if let Some(challenge) = chrome_auth::google_challenge(url) {
                         #[cfg(desktop)]
-                        desktop_auth::start(handle.clone(), challenge);
+                        {
+                            spark::lock_panel(&handle);
+                            desktop_auth::start(handle.clone(), challenge);
+                        }
                         #[cfg(target_os = "android")]
                         sign_in_with_chrome(handle.clone(), challenge);
                         #[cfg(target_os = "ios")]
@@ -346,9 +387,17 @@ pub fn run() {
                             }
                         });
                     }
+                    #[cfg(desktop)]
+                    if workspace_origin(url) && matches!(url.path(), "/login" | "/logout" | "/register") {
+                        spark::lock_panel(&handle);
+                    }
                     can_navigate(url)
                 });
             let builder = builder.on_page_load(move |webview, event| {
+                #[cfg(desktop)]
+                if event.event() == tauri::webview::PageLoadEvent::Started {
+                    spark::lock_panel(webview.app_handle());
+                }
                 if event.event() == tauri::webview::PageLoadEvent::Finished
                     && event.url().origin() == Url::parse(APP_URL).expect("workspace URL").origin()
                 {
@@ -381,6 +430,15 @@ pub fn run() {
                 }
             });
             let window = builder.build()?;
+            #[cfg(desktop)]
+            {
+                let app = window.app_handle().clone();
+                window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        spark::lock_panel(&app);
+                    }
+                });
+            }
             if let Some(asset) = app_update::asset_name() {
                 tauri::async_runtime::spawn(async move {
                     let Some(available) = app_update::check(asset).await else { return };
@@ -392,8 +450,12 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(app_context())
         .expect("could not start Omnix");
+}
+
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
 }
 
 fn update_script(update: &app_update::AvailableUpdate) -> String {
@@ -502,6 +564,52 @@ mod tests {
     fn desktop_bundle_does_not_expose_control() {
         assert!(!native_ui_script().contains("Omnix Control"));
         assert!(!native_ui_script().contains("/.well-known/omnix-control"));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn spark_opens_from_workspace_pages_only() {
+        for target in [HOME_URL, APP_URL, "https://www.omni-x.co.in/settings/workspace"] {
+            assert!(spark_workspace_page(&Url::parse(target).unwrap()), "{target}");
+        }
+        for target in [
+            LOGIN_URL,
+            "https://www.omni-x.co.in/logout",
+            "https://www.omni-x.co.in/auth/callback",
+            "https://www.omni-x.co.in/api/profile",
+            "https://www.omni-x.co.in:8443/dashboard",
+            "https://example.org/dashboard",
+            "tauri://localhost/spark.html",
+        ] {
+            assert!(!spark_workspace_page(&Url::parse(target).unwrap()), "{target}");
+        }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn spark_capabilities_separate_the_launcher_from_panel_commands() {
+        use tauri::ipc::Origin;
+
+        let mut context = app_context();
+        let acl = context.runtime_authority_mut();
+        let workspace = Origin::Remote { url: Url::parse(APP_URL).unwrap() };
+        let external = Origin::Remote { url: Url::parse("https://example.org/").unwrap() };
+        let local = Origin::Local;
+        for command in ["spark_open", "spark_lock"] {
+            assert!(acl.resolve_access(command, "main", "main", &workspace).is_some());
+            assert!(acl.resolve_access(command, "main", "main", &local).is_none());
+            assert!(acl.resolve_access(command, "main", "secondary", &workspace).is_none());
+            assert!(acl.resolve_access(command, "spark", "spark", &local).is_none());
+            assert!(acl.resolve_access(command, "main", "main", &external).is_none());
+        }
+        for command in ["spark_request", "spark_status", "spark_open_source"] {
+            assert!(acl.resolve_access(command, "spark", "spark", &local).is_some());
+            assert!(acl.resolve_access(command, "main", "main", &workspace).is_none());
+            assert!(acl.resolve_access(command, "main", "main", &local).is_none());
+            assert!(acl.resolve_access(command, "spark", "secondary", &local).is_none());
+            assert!(acl.resolve_access(command, "spark", "spark", &workspace).is_none());
+            assert!(acl.resolve_access(command, "spark", "spark", &external).is_none());
+        }
     }
 
     #[test]

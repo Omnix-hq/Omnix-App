@@ -70,6 +70,52 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   let stopWatchingSignIn;
   let cachedPage = false;
   let announcedUpdate = stored('omnix.appUpdate.announced');
+  let sparkUser;
+  let sparkOpening = false;
+  let sparkAvailable = false;
+  let sparkRejectedToken;
+  let sparkLock = Promise.resolve();
+
+  function sparkContext(context = transport.context()) {
+    return !phone && context && context.user === session?.user && context.token !== sparkRejectedToken
+      && (asRoute(location.href) || location.pathname === '/onboarding') && context;
+  }
+
+  function lockSpark() {
+    sparkUser = undefined;
+    sparkLock = window.__TAURI_INTERNALS__.invoke('spark_lock').catch(() => {});
+    return sparkLock;
+  }
+
+  function rejectSparkSession(error, account) {
+    if (!phone && error?.status === 401 && account && transport.context()?.token === account.token) {
+      sparkRejectedToken = account.token;
+      if (sparkUser) lockSpark();
+      render();
+    }
+  }
+
+  async function openSpark() {
+    if (phone || sparkOpening) return;
+    const account = sparkContext();
+    if (!account) { showMessage('Sign in again to open Spark.'); return; }
+    sparkUser = account.user;
+    sparkOpening = true;
+    render();
+    try {
+      await sparkLock;
+      const current = sparkContext();
+      if (current?.user !== sparkUser || !sparkUser) return;
+      await window.__TAURI_INTERNALS__.invoke('spark_open', { token: current.token, user: current.user });
+    } catch (error) {
+      if (sparkUser && sparkContext()) showMessage(typeof error === 'string' ? error : 'Couldn’t open Spark.');
+    } finally {
+      // A session change can arrive while the open invocation is still in flight.
+      if (!sparkUser || sparkContext()?.user !== sparkUser) await lockSpark();
+      sparkOpening = false;
+      render();
+    }
+  }
 
   function cachedGet(url, { signal, workspace } = {}) {
     const account = transport.context();
@@ -93,6 +139,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       return value;
     }).catch(error => {
       if (reads.get(key) === entry) reads.delete(key);
+      rejectSparkSession(error, account);
       throw error;
     }).finally(() => {
       clearTimeout(timer);
@@ -140,7 +187,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const user = state.user;
     const scoped = { ...options, workspace: state.workspace?.id };
     if (!options.method && !options.raw) return api.get(url, scoped);
-    const result = await transport.request(url, scoped);
+    const account = phone ? null : transport.context();
+    const result = await transport.request(url, scoped).catch(error => {
+      rejectSparkSession(error, account);
+      throw error;
+    });
     if (options.method && options.method !== 'GET') clearWorkspaceReads(user, scoped.workspace);
     return result;
   }
@@ -253,7 +304,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const atEnd = !transcript || transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
     const pageMarkup = page();
     const details = data.flags[state.path]?.resource && selectedRecord();
-    canvas.innerHTML = v.shell({ ...state, details, offlineCache: !online && cachedPage }, pageMarkup);
+    sparkAvailable = !!sparkContext();
+    canvas.innerHTML = v.shell({ ...state, details, sparkAvailable, sparkOpening, offlineCache: !online && cachedPage }, pageMarkup);
     if (phone) {
       const draft = root.getElementById('draft');
       if (draft?.value) fitDraft(draft);
@@ -1468,6 +1520,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     try {
       switch (name) {
         case 'nav': navigate(value, { focus: value === '/search' }); break;
+        case 'spark-open': await openSpark(); break;
         case 'mobile-back':
           if (mobileDepth > 0) history.back();
           else navigate(homeRoute, { replace: true });
@@ -1813,6 +1866,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       return;
     }
     const context = api.context();
+    const sparkAccount = sparkContext(context);
+    if (sparkUser && sparkAccount?.user !== sparkUser) lockSpark();
+    if (sparkAvailable !== !!sparkAccount) render();
     if (!context) {
       if (host && session) {
         onlineSessionLostAt ??= Date.now();
@@ -1827,7 +1883,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     stopWatchingSignIn?.();
     if (context.user !== session?.user && (desktopRoutes.has(location.pathname) || asRoute(location.href) || location.pathname === '/onboarding')) {
       if (!host) mount();
-      if (session && session.user !== context.user) { resume?.clear(session.user); location.reload(); return; }
+      if (session && session.user !== context.user) {
+        resume?.clear(session.user);
+        location.reload();
+        return;
+      }
       const initial = asRoute(location.href) || homeRoute;
       state.route = initial;
       state.path = initial.split('?')[0];
@@ -1894,16 +1954,18 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const watchdog = setInterval(checkSession, 1500);
     const chatTimer = phone ? setInterval(() => refreshChat(), 10000) : null;
     window.addEventListener('pagehide', event => {
+      if (sparkUser) lockSpark();
       if (event.persisted) return;
       clearInterval(watchdog);
       clearInterval(chatTimer);
     });
-    if (phone) window.addEventListener('pageshow', event => {
+    window.addEventListener('pageshow', event => {
       if (event.persisted) checkSession();
     });
     window.addEventListener('popstate', () => {
       if (!host) return;
       if (phone) mobileDepth = history.state?.omnixMobileDepth || 0;
+      else checkSession();
       navigate(location.href, { replace: true });
     });
     window.addEventListener('storage', checkSession);
