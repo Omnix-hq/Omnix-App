@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spark</title>
+  <link rel="stylesheet" href="spark.css">
+  <script src="spark.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" id="skip-to-content" href="#main" hidden>Skip to task content</a>
+  <header class="topbar">
+    <div class="brand">
+      <span class="spark-mark" aria-hidden="true">✦</span>
+      <h1>Spark</h1>
+    </div>
+    <span class="local-label">On this device</span>
+  </header>
+  <div id="sync-feedback" class="feedback" hidden>
+    <p id="sync-message" tabindex="-1"></p>
+    <button id="retry-refresh" type="button" aria-describedby="sync-message" hidden>Retry refresh</button>
+  </div>
+  <p id="scheduler-warning" class="feedback" data-error role="status" aria-atomic="true"></p>
+  <p id="feedback" class="feedback" hidden></p>
+  <p id="announcement" class="sr-only" role="status" aria-atomic="true"></p>
+  <div class="layout" id="layout" hidden>
+    <aside aria-labelledby="tasks-heading">
+      <div class="section-head">
+        <h2 id="tasks-heading">Tasks</h2>
+        <button id="new-task" class="primary" type="button">New task</button>
+      </div>
+      <p id="task-list-help" class="sr-only">Use Up and Down to move between tasks. Press Enter or Space to open a task.</p>
+      <ul id="task-list" aria-label="Spark tasks" aria-describedby="task-list-help"></ul>
+    </aside>
+    <main id="main">
+      <button id="back-to-tasks" class="back-to-tasks" type="button">Back to tasks</button>
+      <section id="create" aria-labelledby="create-heading" hidden>
+        <h2 id="create-heading" tabindex="-1">Monitor public sources</h2>
+        <p class="muted">Spark checks the sources you choose and reports when their content changes. Checks run while Omnix is open.</p>
+        <form id="create-form">
+          <label for="goal">Task goal</label>
+          <input id="goal" name="goal" required maxlength="240" placeholder="Track changes to the release notes">
+          <label for="sources">Sources</label>
+          <textarea id="sources" name="sources" rows="4" maxlength="5300" required aria-describedby="source-help" placeholder="https://example.org/release-notes"></textarea>
+          <p class="hint" id="source-help">Add up to five public HTTPS URLs, one per line. Use the final address without query parameters.</p>
+          <div class="form-pair">
+            <div>
+              <label for="schedule">Check frequency</label>
+              <select id="schedule" name="schedule">
+                <option value="once">Once</option>
+                <option value="daily">Every day</option>
+              </select>
+            </div>
+            <div>
+              <label for="duration">Task expires after</label>
+              <select id="duration" name="duration">
+                <option value="1">1 day</option>
+                <option value="7" selected>7 days</option>
+                <option value="30">30 days</option>
+              </select>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="primary">Create task</button>
+          </div>
+        </form>
+      </section>
+      <section id="detail" aria-labelledby="detail-heading" hidden></section>
+    </main>
+  </div>
+  <dialog id="task-dialog" aria-labelledby="dialog-title">
+    <form method="dialog" id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-description" class="muted" hidden></p>
+      <label id="edit-label" for="edited-goal">Task goal</label>
+      <input id="edited-goal" maxlength="240">
+      <p id="dialog-feedback" role="status" aria-atomic="true"></p>
+      <div class="actions">
+        <button id="dialog-back" type="button">Back</button>
+        <button id="dialog-submit" type="submit" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

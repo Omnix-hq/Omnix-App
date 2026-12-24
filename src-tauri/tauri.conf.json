@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
       "capabilities": [
         {
           "identifier": "macos-titlebar",
@@ -33,6 +33,23 @@
             "core:window:allow-start-dragging",
             "core:window:allow-internal-toggle-maximize"
           ]
+        },
+        {
+          "identifier": "spark-launcher",
+          "description": "Verify the Omnix account and open or lock Spark from the workspace.",
+          "platforms": ["macOS", "windows", "linux"],
+          "webviews": ["main"],
+          "local": false,
+          "remote": { "urls": ["https://www.omni-x.co.in/*"] },
+          "permissions": ["allow-spark-launcher"]
+        },
+        {
+          "identifier": "spark-panel",
+          "description": "Manage the signed-in account's Spark tasks and open saved sources.",
+          "platforms": ["macOS", "windows", "linux"],
+          "webviews": ["spark"],
+          "local": true,
+          "permissions": ["allow-spark-panel"]
         }
       ]
     }

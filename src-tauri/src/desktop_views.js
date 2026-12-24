@@ -38,8 +38,10 @@ function desktopViews(icons) {
   function shell(view, body) {
     const { path, workspace, profile, recents, unread, collapsed } = view;
     const name = profile?.display_name || profile?.username || 'Settings';
-    const nav = [...groups, ['Recent chats', recents.map(chat => [chat.title || 'Untitled conversation', '/chat?conversation=' + encodeURIComponent(chat.id), 'History'])]];
+    const nav = groups.map(([label, items], index) => [label, index === 0 && view.sparkAvailable ? [...items, ['Spark', '', 'Spark']] : items]);
+    nav.push(['Recent chats', recents.map(chat => [chat.title || 'Untitled conversation', '/chat?conversation=' + encodeURIComponent(chat.id), 'History'])]);
     const rail = nav.filter(([, items]) => items.length).map(([label, items]) => `<nav class="nav${label === 'Recent chats' ? ' recent' : ''}" aria-label="${label || 'Main navigation'}">${label ? `<h3>${label}</h3>` : ''}${items.map(([title, route, symbol]) => {
+      if (!route) return `<button type="button" class="plain" data-action="spark-open" aria-label="Spark" title="Spark" ${view.sparkOpening ? 'disabled aria-busy="true"' : ''}>${icon(symbol)}<span>Spark</span></button>`;
       const active = route.includes('?') ? !view.thread && route === view.route : route === path;
       const copy = title === 'Inbox' && unread ? `${title} · ${unread}` : title;
       return `<button type="button" class="plain" data-action="nav:${escape(route)}" aria-label="${escape(title)}" title="${escape(title)}" ${active ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${escape(copy)}</span></button>`;

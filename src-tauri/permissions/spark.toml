@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-spark-launcher"
+description = "Verify the Omnix workspace account to open Spark, or revoke the panel session."
+commands.allow = ["spark_open", "spark_lock"]
+
+[[permission]]
+identifier = "allow-spark-panel"
+description = "Access the active account's tasks, scheduler status and saved source links from the bundled Spark panel."
+commands.allow = ["spark_request", "spark_status", "spark_open_source"]

@@ -45,7 +45,7 @@ pub async fn check(asset: &str) -> Option<AvailableUpdate> {
         .timeout(Duration::from_secs(8))
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .tls_backend_preconfigured(release_tls()?)
+        .tls_backend_preconfigured(public_tls_config()?)
         .build()
         .ok()?;
     let response = client
@@ -179,7 +179,7 @@ fn apple_update_url(value: &str) -> Option<Url> {
     valid.then_some(url)
 }
 
-fn release_tls() -> Option<rustls::ClientConfig> {
+pub(crate) fn public_tls_config() -> Option<rustls::ClientConfig> {
     // Bundled public roots let the native check run on Android without a Java verifier.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     #[allow(
