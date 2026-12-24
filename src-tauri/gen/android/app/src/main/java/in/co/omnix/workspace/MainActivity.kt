@@ -23,9 +23,12 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.plugin.Invoke
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
@@ -216,7 +219,7 @@ class MainActivity : TauriActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         tintSystemBars(dark = false)
-        registerShortcuts()
+        lifecycleScope.launch(Dispatchers.IO) { registerShortcuts() }
         takeShortcut(intent)
 
         val content = findViewById<FrameLayout>(android.R.id.content)
