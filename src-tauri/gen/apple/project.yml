@@ -48,6 +48,7 @@ targets:
       path: omnix_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        NSFaceIDUsageDescription: Unlock Omux terminal control and enabled agent decisions.
         NSCameraUsageDescription: Scan a pairing code from Mobile Access on your Mac.
         NSLocalNetworkUsageDescription: Connect to the Omux sessions you choose on your Mac.
         UILaunchStoryboardName: LaunchScreen

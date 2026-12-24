@@ -13,6 +13,8 @@ public final class RemoteTerminalClient {
     private var deviceKey: P256.Signing.PrivateKey?
     private var connecting = false
     public private(set) var isViewOnly = true
+    public private(set) var trustedSession: UUID?
+    public private(set) var accessNotice: String?
     public var onDisconnect: ((any Error) -> Void)?
 
     public init() {}
@@ -43,6 +45,7 @@ public final class RemoteTerminalClient {
             let signature = try key.signature(for: material).derRepresentation
             let reply = try await request(.authenticate, bytes: signature)
             guard reply.accepted == true else { throw RemoteSessionError.invalidMessage }
+            trustedSession = nil
             isViewOnly = reply.viewOnly ?? true
             return credential
         } catch {
@@ -138,6 +141,9 @@ public final class RemoteTerminalClient {
     public func sessions() async throws -> [TerminalSessionInfo] {
         let reply = try await request(.list)
         guard let sessions = reply.sessions else { throw RemoteSessionError.invalidMessage }
+        isViewOnly = reply.viewOnly ?? isViewOnly
+        trustedSession = reply.trustedSession
+        accessNotice = reply.accessNotice
         return sessions
     }
 
@@ -148,7 +154,7 @@ public final class RemoteTerminalClient {
     }
 
     public func send(_ bytes: Data, to id: UUID, attention: UUID? = nil) async throws {
-        _ = try await request(.input, sessionID: id, bytes: bytes, attentionID: attention)
+        _ = try await request(.input, sessionID: id, bytes: bytes, attentionID: attention, grant: trustedSession)
     }
 
     public enum UploadConflict: String, Sendable { case ask, keepBoth, replace }
@@ -156,18 +162,19 @@ public final class RemoteTerminalClient {
     public func decideCommandPermission(to terminal: UUID, attention: UUID, review: CommandPermissionReview,
                                         approve: Bool) async throws {
         let reply = try await request(.commandPermission, sessionID: terminal, attentionID: attention,
-                                      approvalToken: review.token, approveCommand: approve)
+                                      approvalToken: review.token, approveCommand: approve, grant: trustedSession)
         guard reply.accepted == true else { throw RemoteSessionError.invalidMessage }
     }
 
     public func upload(_ file: URL, named name: String, to id: UUID, folder: String,
                        conflict: UploadConflict, limitMB: Int = 16, progress: (Int) -> Void) async throws -> String? {
+        let grant = trustedSession
         let securityScoped = file.startAccessingSecurityScopedResource()
         defer { if securityScoped { file.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         _ = try await request(.attachmentStart, sessionID: id, attachmentName: name,
-                              uploadFolder: folder, uploadConflict: conflict.rawValue)
+                              uploadFolder: folder, uploadConflict: conflict.rawValue, grant: grant)
         do {
             var total = 0
             while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
@@ -176,11 +183,11 @@ public final class RemoteTerminalClient {
                 guard total <= min(64, limitMB) * 1024 * 1024 else {
                     throw RemoteSessionError.rejected("Choose a file up to \(limitMB) MB.")
                 }
-                _ = try await request(.attachmentChunk, sessionID: id, bytes: chunk)
+                _ = try await request(.attachmentChunk, sessionID: id, bytes: chunk, grant: grant)
                 progress(total)
             }
             try Task.checkCancellation()
-            let result = try await request(.attachmentFinish, sessionID: id)
+            let result = try await request(.attachmentFinish, sessionID: id, grant: grant)
             if result.uploadNameConflict == true { return nil }
             guard let name = result.uploadedName else { throw RemoteSessionError.invalidMessage }
             return name
@@ -193,14 +200,14 @@ public final class RemoteTerminalClient {
     private func request(_ operation: RemoteRequest.Operation, sessionID: UUID? = nil, bytes: Data? = nil,
                          attentionID: UUID? = nil, includeScrollback: Bool? = nil, attachmentName: String? = nil,
                          uploadFolder: String? = nil, uploadConflict: String? = nil, approvalToken: Data? = nil,
-                         approveCommand: Bool? = nil,
+                         approveCommand: Bool? = nil, grant: UUID? = nil,
                          timeout: Duration = .seconds(8)) async throws -> RemoteReply {
         guard connected, let peer, pending.count < 8 else { throw RemoteSessionError.disconnected }
         let id = UUID()
         let request = RemoteRequest(id: id, operation: operation, sessionID: sessionID, bytes: bytes,
                                     attentionID: attentionID, includeScrollback: includeScrollback,
                                     attachmentName: attachmentName, uploadFolder: uploadFolder, uploadConflict: uploadConflict,
-                                    approvalToken: approvalToken, approveCommand: approveCommand)
+                                    approvalToken: approvalToken, approveCommand: approveCommand, trustedSession: grant)
         let reply = try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
             timeouts[id] = Task { [weak self, weak peer] in

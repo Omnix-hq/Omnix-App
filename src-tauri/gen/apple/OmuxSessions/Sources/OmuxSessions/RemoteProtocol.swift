@@ -87,6 +87,7 @@ struct RemoteRequest: Codable {
     var uploadConflict: String? = nil
     var approvalToken: Data? = nil
     var approveCommand: Bool? = nil
+    var trustedSession: UUID? = nil
 }
 
 struct RemoteReply: Codable {
@@ -96,6 +97,8 @@ struct RemoteReply: Codable {
     var error: String?
     var accepted: Bool?
     var viewOnly: Bool?
+    var trustedSession: UUID?
+    var accessNotice: String?
     var pairingPort: UInt16?
     var pairingKey: Data?
     var uploadedName: String?

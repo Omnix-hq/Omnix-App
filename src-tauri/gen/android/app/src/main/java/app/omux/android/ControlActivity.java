@@ -227,65 +227,87 @@ public final class ControlActivity extends ComponentActivity {
     private boolean sending;
     private final PhoneApprovalSession phoneApproval = new PhoneApprovalSession();
     private android.os.CancellationSignal verifying;
-    private Runnable deviceCredentialResult;
-    private final ActivityResultLauncher<Intent> deviceCredential = registerForActivityResult(
-            new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), result -> {
-                Runnable completion = deviceCredentialResult;
-                deviceCredentialResult = null;
-                if (completion == null) return;
-                if (result.getResultCode() == RESULT_OK) handler.post(completion);
-                else pushToast("Phone verification cancelled.");
-            });
-
     private static long approvalClock() { return android.os.SystemClock.elapsedRealtime(); }
 
     private void verifyPhone(TerminalClient source, String grant, Runnable afterVerification) {
-        if (!active || verifying != null || deviceCredentialResult != null) return;
+        if (!active || verifying != null || source != client) return;
+        if (Build.VERSION.SDK_INT < 30) {
+            pushToast("Omux control needs Android 11 or later and strong biometrics.");
+            return;
+        }
         String account = accountID();
-        Runnable completion = () -> {
-            if (!active || source != client || !account.equals(accountID())
-                    || !java.util.Objects.equals(grant, source.trustedSession())) return;
-            phoneApproval.unlock(source, grant, approvalClock());
-            afterVerification.run();
-        };
-        if (Build.VERSION.SDK_INT >= 30 && getSystemService(android.hardware.biometrics.BiometricManager.class)
-                .canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG) == 0) {
-            android.os.CancellationSignal signal = new android.os.CancellationSignal();
-            verifying = signal;
-            new android.hardware.biometrics.BiometricPrompt.Builder(this)
-                    .setTitle("Verify on this phone")
-                    .setSubtitle("Unlock Omux approvals and trusted terminal input.")
-                    .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                    .setNegativeButton("Cancel", getMainExecutor(), (dialog, which) -> {
-                        if (verifying == signal) verifying = null;
-                    }).build().authenticate(signal, getMainExecutor(),
-                        new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                            @Override public void onAuthenticationSucceeded(
-                                    android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
-                                if (verifying != signal) return;
-                                verifying = null;
-                                completion.run();
-                            }
-                            @Override public void onAuthenticationError(int code, CharSequence reason) {
-                                if (verifying != signal) return;
-                                verifying = null;
-                                pushToast("Phone locked. Verify again to continue.");
+        var signal = new android.os.CancellationSignal();
+        verifying = signal;
+        network.execute(() -> {
+            try {
+                var challenge = PhoneBiometric.prepare(grant == null ? "approval" : grant);
+                runOnUiThread(() -> {
+                    if (verifying != signal) return;
+                    try {
+                        promptBiometric(signal, challenge, () -> {
+                            if (!active || source != client || !account.equals(accountID())
+                                    || !java.util.Objects.equals(grant, source.trustedSession())) return;
+                            phoneApproval.unlock(source, grant, approvalClock());
+                            afterVerification.run();
+                        });
+                    } catch (RuntimeException error) { unlockFailed(signal); }
+                });
+            } catch (java.security.GeneralSecurityException | IOException | RuntimeException error) {
+                runOnUiThread(() -> unlockFailed(signal));
+            }
+        });
+    }
+
+    private void unlockFailed(android.os.CancellationSignal signal) {
+        if (verifying != signal) return;
+        verifying = null;
+        pushToast("Phone locked. Verify with an enrolled fingerprint or strong face unlock.");
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private void promptBiometric(android.os.CancellationSignal signal, PhoneBiometric.Challenge challenge, Runnable verified) {
+        var prompt = new android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle("Unlock Omux control")
+                .setSubtitle("Verify to send input, files or agent decisions.")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButton("Cancel", getMainExecutor(), (dialog, which) -> {
+                    if (verifying == signal) verifying = null;
+                }).build();
+        prompt.authenticate(new android.hardware.biometrics.BiometricPrompt.CryptoObject(challenge.signer()),
+                signal, getMainExecutor(), new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(
+                            android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
+                        if (verifying != signal) return;
+                        var crypto = result.getCryptoObject();
+                        network.execute(() -> {
+                            try {
+                                boolean valid = challenge.finish(crypto == null ? null : crypto.getSignature());
+                                runOnUiThread(() -> {
+                                    if (!valid) { unlockFailed(signal); return; }
+                                    if (verifying != signal) return;
+                                    verifying = null;
+                                    verified.run();
+                                });
+                            } catch (java.security.GeneralSecurityException | RuntimeException error) {
+                                runOnUiThread(() -> unlockFailed(signal));
                             }
                         });
-        } else {
-            var keyguard = getSystemService(android.app.KeyguardManager.class);
-            Intent confirm = keyguard.createConfirmDeviceCredentialIntent("Verify on this phone",
-                    "Use your screen lock to continue in Omux.");
-            if (confirm == null) {
-                pushToast("Set up a secure screen lock to make approvals on this phone.");
-                return;
-            }
-            deviceCredentialResult = completion;
-            try { deviceCredential.launch(confirm); }
-            catch (android.content.ActivityNotFoundException unavailable) {
-                deviceCredentialResult = null;
-                pushToast("Android screen-lock verification is unavailable.");
-            }
+                    }
+
+                    @Override public void onAuthenticationError(int code, CharSequence reason) { unlockFailed(signal); }
+                });
+    }
+
+    private boolean needsUnlock(TerminalClient attempt, String grant, Runnable retry) {
+        if (grant == null || phoneApproval.isUnlocked(attempt, grant, approvalClock())) return false;
+        verifyPhone(attempt, grant, retry);
+        return true;
+    }
+
+    private void checkUnlock(TerminalClient attempt, String grant) throws TerminalClient.Rejected {
+        if (attempt.isViewOnly() || !java.util.Objects.equals(grant, attempt.trustedSession())
+                || (grant != null && !phoneApproval.use(attempt, grant, approvalClock()))) {
+            throw new TerminalClient.Rejected("Phone locked. Verify again to continue.");
         }
     }
 
@@ -866,7 +888,7 @@ public final class ControlActivity extends ComponentActivity {
             place(body, command, 10);
         }
         place(body, label(attempt.trustedSession() == null
-                ? "Strict Mode requires confirmation on your computer."
+                ? "This session requires confirmation on your computer."
                 : "Check the original prompt before allowing. Lines may wrap in the terminal.", 13, colors.secondary()), 12);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(body);
@@ -1657,7 +1679,6 @@ public final class ControlActivity extends ComponentActivity {
         phoneApproval.lock();
         if (client != null) client.close();
         client = null;
-        deviceCredentialResult = null;
         connected = false;
         accountConnection = false;
         refreshing = false;
@@ -1713,7 +1734,11 @@ public final class ControlActivity extends ComponentActivity {
         String selectedId = currentId;
         network.execute(() -> {
             try {
+                String beforeGrant = attempt.trustedSession();
+                boolean beforeReadOnly = attempt.isViewOnly();
                 List<TerminalClient.Terminal> list = attempt.sessions();
+                boolean accessChanged = beforeReadOnly != attempt.isViewOnly()
+                        || !java.util.Objects.equals(beforeGrant, attempt.trustedSession());
                 TerminalFrame snapshot = null;
                 if (selectedId != null && list.stream().anyMatch(item -> selectedId.equals(item.id()))) {
                     try {
@@ -1725,7 +1750,8 @@ public final class ControlActivity extends ComponentActivity {
                 TerminalFrame screen = snapshot;
                 runOnUiThread(() -> {
                     if (client != attempt) return;
-                    boolean changed = !terminals.equals(list);
+                    if (accessChanged) phoneApproval.lock();
+                    boolean changed = accessChanged || !terminals.equals(list);
                     var previousTerminal = selectedTerminal();
                     boolean searchChanged = (terminals.size() > 1) != (list.size() > 1);
                     terminals = list;
@@ -1736,12 +1762,12 @@ public final class ControlActivity extends ComponentActivity {
                         openSelectedOrList();
                     } else {
                         if (currentId == null && changed && panel == Panel.DEVICES) {
-                            if (terminalResults == null || (!inbox && searchChanged)) showTerminals();
+                            if (accessChanged || terminalResults == null || (!inbox && searchChanged)) showTerminals();
                             else refreshTerminalRows();
                         }
                         if (currentId != null && currentId.equals(selectedId) && panel == Panel.DEVICES) {
                             var terminal = selectedTerminal();
-                            if (terminal != null && (reviewingOnMac != requiresMac(terminal)
+                            if (terminal != null && (accessChanged || reviewingOnMac != requiresMac(terminal)
                                     || (previousTerminal != null && !java.util.Objects.equals(
                                             previousTerminal.permissionReview(), terminal.permissionReview()))
                                     || ((!terminal.codexAction().isEmpty() || !nativeAction.isEmpty())
@@ -2342,7 +2368,7 @@ public final class ControlActivity extends ComponentActivity {
         keys = new LinearLayout(this);
         toolbar.addView(keys);
         if (client != null && client.isViewOnly()) {
-            place(composer, label("View-only access", 14, TERMINAL_MUTED), 4);
+            place(composer, label(client.accessNotice(), 14, TERMINAL_MUTED), 4);
         } else if (requiresMac(terminal)) {
             place(composer, label("Review this request in Omux on your computer.", 14, TERMINAL_MUTED), 4);
         } else if (!nativeAction.isEmpty()) {
@@ -2661,12 +2687,10 @@ public final class ControlActivity extends ComponentActivity {
         if (!nativeAction.isEmpty() && actionAttention == null) return;
         PendingReply reply = actionAttention == null && replyAttention != null && value.endsWith("\r")
                 ? new PendingReply(replyAttention, java.util.UUID.randomUUID().toString(), draft) : null;
-        boolean trustEligible = actionAttention == null || "question".equals(nativeAction);
-        String grant = receivedPath == null && trustEligible && reply == null ? attempt.trustedSession() : null;
+        String grant = attempt.trustedSession();
         boolean needsVerification = grant != null || "permission".equals(nativeAction);
-        String approvalGrant = attempt.trustedSession();
-        if (needsVerification && !phoneApproval.isUnlocked(attempt, approvalGrant, approvalClock())) {
-            verifyPhone(attempt, approvalGrant, () -> {
+        if (needsVerification && !phoneApproval.isUnlocked(attempt, grant, approvalClock())) {
+            verifyPhone(attempt, grant, () -> {
                 if (terminal.id().equals(currentId)) {
                     updateTerminal(null);
                     showInputStatus("Phone verified. Tap again to send.");
@@ -2680,15 +2704,13 @@ public final class ControlActivity extends ComponentActivity {
         updateTerminal(null);
         network.execute(() -> {
             try {
-                if (receivedPath != null) attempt.pasteReceived(terminal.id(), receivedPath);
-                else if (reply == null) {
-                    if (needsVerification && (!java.util.Objects.equals(approvalGrant, attempt.trustedSession())
-                            || !phoneApproval.use(attempt, approvalGrant, approvalClock()))) {
-                        throw new TerminalClient.Rejected("Phone locked. Verify again to send.");
-                    }
-                    attempt.send(terminal.id(), value, actionAttention, grant);
+                checkUnlock(attempt, grant);
+                if (needsVerification && grant == null && !phoneApproval.use(attempt, null, approvalClock())) {
+                    throw new TerminalClient.Rejected("Phone locked. Verify again to send.");
                 }
-                else attempt.reply(terminal.id(), reply.attention(), reply.id(), value);
+                if (receivedPath != null) attempt.pasteReceived(terminal.id(), receivedPath, grant);
+                else if (reply == null) attempt.send(terminal.id(), value, actionAttention, grant);
+                else attempt.reply(terminal.id(), reply.attention(), reply.id(), value, grant);
                 runOnUiThread(() -> {
                     if (reply != null) pendingReplies.remove(key, reply);
                     if (client != attempt) return;
@@ -3261,6 +3283,8 @@ public final class ControlActivity extends ComponentActivity {
         send.setOnClickListener(v -> {
             String summary = title.getText().toString().trim();
             if (summary.isEmpty() || summary.length() > 200) { title.setError("Enter 1–200 characters"); return; }
+            String grant = attempt.trustedSession();
+            if (needsUnlock(attempt, grant, () -> { if (dialog.isShowing()) send.performClick(); })) return;
             String text = summary + "\n" + description.getText();
             send.setEnabled(false);
             title.setEnabled(false);
@@ -3268,7 +3292,8 @@ public final class ControlActivity extends ComponentActivity {
             network.execute(() -> {
                 try {
                     if (attempt != client) throw new java.io.IOException("Reconnect first.");
-                    attempt.propose(terminal, snapshot, kind, text);
+                    checkUnlock(attempt, grant);
+                    attempt.propose(terminal, snapshot, kind, text, grant);
                     runOnUiThread(() -> status.setText("Sent. On Mac choose Changes → "
                             + ("PR".equals(kind) ? "Draft PR" : "Commit") + " → Import phone draft."));
                 } catch (Exception e) {
@@ -3459,6 +3484,8 @@ public final class ControlActivity extends ComponentActivity {
         if (attempt == null || terminal == null || !target.equals(draftKey(terminal.id()))
                 || !terminal.supportsWorkspaceUploads() || !terminal.running() || !canWrite(terminal) || sending) return;
         if (index >= files.size()) return;
+        String grant = attempt.trustedSession();
+        if (needsUnlock(attempt, grant, () -> uploadNext(target, files, index, folder, conflict, paste))) return;
         sending = true;
         SentFiles history = sentFiles();
         String progressLabel = "Uploading " + (index + 1) + " of " + files.size();
@@ -3474,7 +3501,8 @@ public final class ControlActivity extends ComponentActivity {
                 name = attachmentName(file, terminal.limitMB());
                 try (var stream = getContentResolver().openInputStream(file)) {
                     if (stream == null) throw new java.io.FileNotFoundException();
-                    uploaded = attempt.upload(terminal.id(), name, folder, conflict, paste, stream, terminal.limitMB(), bytes -> runOnUiThread(() -> {
+                    checkUnlock(attempt, grant);
+                    uploaded = attempt.upload(terminal.id(), name, folder, conflict, paste, grant, stream, terminal.limitMB(), bytes -> runOnUiThread(() -> {
                         if (client == attempt && terminal.id().equals(currentId) && panel == Panel.DEVICES) {
                             showInputStatus(progressLabel + " · " + ((bytes + 1023) / 1024) + " KB sent");
                         }
@@ -3526,7 +3554,11 @@ public final class ControlActivity extends ComponentActivity {
 
     private void sendAttachment(Uri file, TerminalClient.Terminal terminal, boolean shared) {
         TerminalClient attempt = client;
-        if (attempt == null || terminal == null || !terminal.running() || !terminal.supportsAttachments() || sending) return;
+        if (attempt == null || terminal == null || !terminal.running() || !terminal.supportsAttachments() || sending || !canWrite(terminal)) return;
+        String grant = attempt.trustedSession();
+        if (needsUnlock(attempt, grant, () -> {
+            if (terminal.id().equals(currentId)) sendAttachment(file, terminal, shared);
+        })) return;
         sending = true;
         SentFiles history = sentFiles();
         showInputStatus("Sending attachment…");
@@ -3538,7 +3570,8 @@ public final class ControlActivity extends ComponentActivity {
                 String name = attachmentName(file, terminal.limitMB());
                 try (var stream = getContentResolver().openInputStream(file)) {
                     if (stream == null) throw new java.io.FileNotFoundException();
-                    String path = attempt.attach(terminal.id(), name, stream, terminal.limitMB(), bytes -> runOnUiThread(() -> {
+                    checkUnlock(attempt, grant);
+                    String path = attempt.attach(terminal.id(), name, grant, stream, terminal.limitMB(), bytes -> runOnUiThread(() -> {
                         if (client == attempt && terminal.id().equals(currentId) && panel == Panel.DEVICES)
                             showInputStatus("Sending · " + ((bytes + 1023) / 1024) + " KB");
                     }));

@@ -742,7 +742,7 @@ private struct TerminalDetail: View {
             if let terminal {
                 Divider()
                 if connection.isViewOnly {
-                    Label("View-only access", systemImage: "eye")
+                    Label(connection.accessNotice ?? "View-only access", systemImage: "eye")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(12)
@@ -791,30 +791,36 @@ private struct TerminalDetail: View {
         .onDisappear { connection.select(nil) }
     }
 
+    @ViewState private var decisionError: String?
+
     private var approvalControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(connection.inputError ?? "Review the Codex request. Use the arrow keys and Return to choose.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            HStack {
-                approvalKey("Up", "\u{1B}[A")
-                approvalKey("Down", "\u{1B}[B")
-                approvalKey("Return", "\r")
-                approvalKey("Esc", "\u{1B}")
+            if let attention = terminal?.attentionID, let review = terminal?.commandPermissionReview,
+               connection.screen?.session.attentionID == attention,
+               connection.screen?.session.commandPermissionReview == review {
+                Text(review.summary).font(.footnote)
+                if let decisionError { Text(decisionError).font(.footnote).foregroundStyle(.secondary) }
+                HStack {
+                    Button("Disallow") { decide(false, attention, review) }
+                    Button("Allow Once") { decide(true, attention, review) }
+                }
+                .disabled(!canSend)
+                .buttonStyle(.bordered)
+                .onChange(of: review) { _, _ in decisionError = nil }
+            } else {
+                Text("Review this request on your Mac.").font(.footnote)
             }
-            .buttonStyle(.bordered)
         }
         .padding(12)
     }
 
-    private func approvalKey(_ label: String, _ value: String) -> some View {
-        Button(label) {
-            guard let attention = terminal?.attentionID else { return }
-            Task { _ = await connection.send(Data(value.utf8), to: terminalID, approval: attention) }
+    private func decide(_ allow: Bool, _ attention: UUID, _ review: CommandPermissionReview) {
+        decisionError = nil
+        Task {
+            do {
+                try await connection.decidePermission(in: terminalID, attention: attention, review: review, approve: allow)
+            } catch { decisionError = error.localizedDescription }
         }
-        .disabled(!canSend || terminal?.attentionID == nil
-                  || connection.screen?.session.canApproveCodexPermission != true
-                  || connection.screen?.session.attentionID != terminal?.attentionID)
     }
 
     private var controls: some View {

@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import OmuxSessions
 import Security
+import LocalAuthentication
 
 struct MobileTerminalNotification: Codable, Identifiable {
     let id: UUID
@@ -36,6 +37,9 @@ final class MobileConnection {
     private(set) var screen: TerminalSnapshot?
     private(set) var confirmationCode: String?
     private(set) var isViewOnly = true
+    private(set) var accessNotice: String?
+    @ObservationIgnored private var unlockedGrant: UUID?
+    @ObservationIgnored private var unlockUntil = ContinuousClock.now
     private(set) var outputError: String?
     private(set) var sending = false
     private(set) var connectionError: String?
@@ -157,17 +161,24 @@ final class MobileConnection {
         drafts[DraftKey(device: deviceID, session: id)] = text.isEmpty ? nil : text
     }
 
-    func send(_ bytes: Data, to id: UUID, approval: UUID? = nil) async -> Bool {
+    private func unlockControl() async throws {
+        guard let grant = client.trustedSession else { return }
+        let attempt = generation
+        if unlockedGrant != grant || ContinuousClock.now >= unlockUntil {
+            guard try await LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                localizedReason: "Unlock Omux terminal control and enabled agent decisions."),
+                attempt == generation, client.trustedSession == grant, !client.isViewOnly else {
+                throw RemoteSessionError.rejected("Access changed. Verify again.")
+            }
+            unlockedGrant = grant
+        }
+        unlockUntil = .now.advanced(by: .seconds(300))
+    }
+
+    func send(_ bytes: Data, to id: UUID) async -> Bool {
         guard state == .connected, !isViewOnly, selected == id, !sending,
               let terminal = terminals.first(where: { $0.id == id && $0.isRunning }),
-              !terminal.needsMacReview else { return false }
-        if let approval {
-            guard terminal.canApproveCodexPermission == true, terminal.attentionID == approval,
-                  screen?.session.canApproveCodexPermission == true, screen?.session.attentionID == approval else { return false }
-        } else if terminal.codexAction == "permission" {
-            return false
-        }
-
+              !terminal.needsMacReview, terminal.codexAction != "permission" else { return false }
         let request = UUID()
         inputRequest = request
         sending = true
@@ -179,11 +190,15 @@ final class MobileConnection {
             }
         }
         do {
-            try await client.send(bytes, to: id, attention: approval)
+            try await unlockControl()
+            guard inputRequest == request, selected == id else { return false }
+            try await client.send(bytes, to: id, attention: terminal.codexAction == "question" ? terminal.attentionID : nil)
             return inputRequest == request
         } catch {
             if inputRequest == request, selected == id {
-                if case RemoteSessionError.rejected(let reason) = error {
+                if error is LAError {
+                    inputError = "Verify with Face ID or Touch ID to continue."
+                } else if case RemoteSessionError.rejected(let reason) = error {
                     inputError = reason
                 } else {
                     inputError = "Delivery could not be confirmed. Check the terminal before retrying."
@@ -203,6 +218,8 @@ final class MobileConnection {
         sending = true
         defer { if generation == attempt { sending = false } }
         let bytes = terminals.first { $0.id == id }?.uploadLimitBytes ?? 0
+        try await unlockControl()
+        guard generation == attempt, selected == id else { throw RemoteSessionError.disconnected }
         return try await client.upload(file, named: name, to: id, folder: folder, conflict: conflict,
                                        limitMB: bytes >= 64 * 1024 * 1024 ? 64 : 16) { bytes in
             if self.generation == attempt { progress(bytes) }
@@ -235,13 +252,23 @@ final class MobileConnection {
     }
 
     func decidePermission(for event: MobileTerminalNotification, review: CommandPermissionReview, approve: Bool) async throws {
-        guard !sending, !isViewOnly, currentPermission(for: event) == review else {
-            throw RemoteSessionError.rejected("This permission request changed or needs to be reviewed on your Mac.")
+        try await decidePermission(in: event.terminal, attention: event.id, review: review, approve: approve)
+    }
+
+    func decidePermission(in id: UUID, attention: UUID, review: CommandPermissionReview, approve: Bool) async throws {
+        func current() -> Bool {
+            terminals.contains { $0.id == id && $0.attentionID == attention && $0.canApproveCodexPermission == true
+                && $0.commandPermissionReview == review }
+        }
+        guard !sending, !isViewOnly, current() else {
+            throw RemoteSessionError.rejected("This request changed. Review the command again.")
         }
         let attempt = generation
         sending = true
         defer { if generation == attempt { sending = false } }
-        try await client.decideCommandPermission(to: event.terminal, attention: event.id, review: review, approve: approve)
+        try await unlockControl()
+        guard generation == attempt, current() else { throw RemoteSessionError.disconnected }
+        try await client.decideCommandPermission(to: id, attention: attention, review: review, approve: approve)
     }
 
     private func loadNotifications(for device: String?) {
@@ -284,6 +311,8 @@ final class MobileConnection {
             sessions[index].title = number == 1 ? name : "\(name) · \(number)"
         }
         guard generation == attempt else { return }
+        isViewOnly = client.isViewOnly
+        accessNotice = client.accessNotice
         terminals = sessions
         captureNotifications(sessions)
         state = .connected
@@ -320,6 +349,7 @@ final class MobileConnection {
         inputRequest = nil
         deviceID = nil
         confirmationCode = nil
+        unlockedGrant = nil
         isViewOnly = true
         state = .disconnected
         connectionError = error
