@@ -23,11 +23,50 @@ public class ReviewMobileTest {
     }
 
     @Test public void pairingRecoveryAndApprovalGuidance() {
-        assertTrue(ControlActivity.pairingFailure(false, false).contains("pair again"));
-        assertTrue(ControlActivity.pairingFailure(true, false).contains("two minutes"));
-        assertTrue(ControlActivity.pairingFailure(true, true).contains("didn’t finish"));
+        assertTrue(ConnectionFailure.REFUSED.message(true).contains("pair again"));
+        assertTrue(ConnectionFailure.INVITATION.message(false).contains("two minutes"));
+        assertTrue(ConnectionFailure.CONFIRMATION.message(false).contains("didn’t finish"));
         assertTrue(new TerminalClient.Rejected("Desktop approval denied or expired.").getMessage().contains("approval prompt on your unlocked Mac"));
         assertEquals("Other error", new TerminalClient.Rejected("Other error").getMessage());
+    }
+
+    @Test public void savedComputerKeepsLegacyLinksAndRemovesOldNames() {
+        var context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String alias = "omux-reconnect-test";
+        var store = new PairingStore(context, alias);
+        try {
+            assertTrue(store.save("legacy"));
+            assertEquals("legacy", store.load());
+            assertEquals("", store.computerName());
+            assertTrue(store.save("current", "Studio Mac"));
+            var restored = new PairingStore(context, alias);
+            assertEquals("current", restored.load());
+            assertEquals("Studio Mac", restored.computerName());
+            assertFalse(context.getSharedPreferences(alias, 0).getString("computerName", "").contains("Studio Mac"));
+            assertTrue(store.save("different", ""));
+            assertEquals("", restored.computerName());
+            assertTrue(store.save("current", "Studio Mac"));
+        } finally {
+            assertTrue(store.forget());
+        }
+        assertEquals("", store.load());
+        assertEquals("", store.computerName());
+    }
+
+    @Test public void closedSavedPortSuggestsPairingAgainWithoutDeletingAnything() throws Exception {
+        int port;
+        try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+            port = server.getLocalPort();
+        }
+        try (var client = new TerminalClient()) {
+            try {
+                client.connect(new Pairing("127.0.0.1", port, new byte[32], false));
+                fail("Closed port accepted a connection");
+            } catch (java.net.ConnectException expected) {
+                assertEquals(ConnectionFailure.REFUSED, ConnectionFailure.classify(
+                        client.stage(), expected, false, false));
+            }
+        }
     }
 
     @Test public void reviewRecoveryMatchesSelectedProvider() {
