@@ -20,7 +20,7 @@ function desktopData(api, view) {
     '/history': { action: 'New chat', hint: 'Find and resume previous AI chats.', columns: ['Conversation', 'Status', 'Workspace', 'Updated'], tabs: ['All conversations', 'Archived'], icon: 'History' },
     '/sources': { action: 'Add source', hint: 'Manage files and repositories Omnix can use as context.', columns: ['Source', 'Type', 'Status', 'Updated'], tabs: ['All sources', 'Files', 'GitHub'], empty: 'No sources yet', statusIndex: 1, icon: 'FolderOpen' },
     '/team': { action: 'Invite member', hint: 'Manage workspace members, roles, and invitations.', columns: ['Member', 'Role', 'Status', 'Last active'], tabs: ['Members', 'Invitations'], statusIndex: 1, icon: 'Users' },
-    '/github': { hint: 'Review issues from repositories connected to your workspace.', columns: ['Issue', 'State', 'Repository', 'Updated'], tabs: ['Open', 'Closed'], icon: 'Github' },
+    '/github': { columns: ['Title', 'State', 'Author', 'Updated'], tabs: ['Pull requests', 'Issues'], icon: 'Github' },
   };
 
   function makeRow(path, item, state) {
@@ -34,7 +34,7 @@ function desktopData(api, view) {
     if (path === '/sources' && item.connector_type) return { title: item.display_name, cells: [cap(item.connector_type), cap(item.status), updated], action: 'connector:' + item.id };
     if (path === '/sources') return item.repository ? { title: item.repository, cells: ['GitHub', 'Connected', updated], route: '/github' } : { title: item.file_name || 'Untitled file', cells: ['File', fileStatus(item), updated], action: 'download:' + item.id };
     if (path === '/team') return { title: first(item, 'full_name', 'email', 'handle') || 'Workspace member', cells: [cap(item.role), item.status === 'pending' ? 'Invited' : item.status ? cap(item.status) : 'Active', updated] };
-    return { title: `${(item.issue_number || item.number) ? '#' + (item.issue_number || item.number) + '  ' : ''}${item.title || 'Issue'}`, cells: [cap(item.state), item.repository_full_name || '—', updated], action: 'external:' + (item.html_url || item.url || '') };
+    return { title: `${(item.issue_number || item.number) ? '#' + (item.issue_number || item.number) + '  ' : ''}${item.title || 'Issue'}`, cells: [cap(item.state), item.author_login ? '@' + item.author_login : '—', updated], action: 'external:' + (item.html_url || item.url || '') };
   }
 
   function records(path, items, state) {
@@ -53,7 +53,7 @@ function desktopData(api, view) {
       if (path === '/sources' && state.tab === 'Connections') return !!(item.repository || item.connector_type);
       if (path === '/sources' && state.tab === 'GitHub') return !!item.repository;
       if (path === '/team') return !!item.status === (state.tab === 'Invitations');
-      if (path === '/github') return cells[0] === (state.tab || 'Open');
+      if (path === '/github') return Boolean(item.issue_number) === (state.tab === 'Issues');
       return true;
     });
     const byName = (a, b) => a.title.localeCompare(b.title);
@@ -66,6 +66,15 @@ function desktopData(api, view) {
     if (state.sort === 'Name A–Z') rows.sort(stable(byName));
     if (state.sort === 'Status') rows.sort(stable(byStatus));
     if (state.sort === 'Newest first') rows.sort(stable(byNewest));
+    if (path === '/github') {
+      const repo = state.github?.repository_full_name;
+      const synced = state.github?.repository_synced_at;
+      const hint = repo ? [repo, state.github.inherited && 'Shared by the super workspace',
+        synced && 'Synced ' + view.date(synced), state.tab !== 'Issues' && 'Latest 100 PRs'].filter(Boolean).join(' · ') : 'Choose a repository in Integrations.';
+      return { ...model, rows, hint, tabs: state.github?.inherited ? ['Pull requests'] : model.tabs,
+        empty: !repo ? 'No repository connected' : state.filter ? 'No matching records' :
+          state.tab === 'Issues' ? 'No synced issues' : 'No pull requests' };
+    }
     return { ...model, rows };
   }
 
@@ -106,9 +115,8 @@ function desktopData(api, view) {
       mobile ? get('/connectors' + query).catch(error => {
         if (error.status === 401) throw error;
         return [{connector_type:'connections', display_name:'Reload connections', status:'unavailable', id:'retry'}];
-      }) : []]).then(([files, connection, connectors]) => [...array(files), ...array(connectors), ...array(connection?.repositories).map(repo => ({ repository: repo.full_name || repo.name, updated_at: connection.connected_at }))]);
+      }) : []]).then(([files, connection, connectors]) => [...array(files), ...array(connectors), ...(connection?.repository_full_name ? [{ repository: connection.repository_full_name, updated_at: connection.repository_synced_at }] : [])]);
     if (path === '/team') return Promise.all([get(scoped(workspace, 'members')), get(scoped(workspace, 'invites')).catch(error => { if (error.status !== 403) throw error; return []; })]).then(([members, invites]) => [...array(members), ...array(invites)]);
-    if (path === '/github') return get(integration(workspace, 'issues')).then(array);
     return Promise.resolve([]);
   }
 

@@ -40,7 +40,7 @@ function desktopViews(icons) {
     ['Resources', [['Sources', '/sources', 'FolderOpen'], ['Integrations', '/integrations', 'Plug'], ['Team', '/team', 'Users'], ['Analytics', '/analytics', 'ChartNoAxesColumn']]],
   ];
   const labels = Object.fromEntries(groups.flatMap(([, items]) => items.map(([label, path]) => [path, label])));
-  Object.assign(labels, { '/history': 'Conversations', '/workspace': 'Workspaces', '/settings': 'Settings', '/github': 'GitHub issues' });
+  Object.assign(labels, { '/history': 'Conversations', '/workspace': 'Workspaces', '/settings': 'Settings', '/github': 'GitHub' });
 
   // Keep the live navigation around a non-interactive, named loading region.
   const bar = (kind = '') => `<span class="sk-bar ${kind}" aria-hidden="true"></span>`;
@@ -182,7 +182,9 @@ function desktopViews(icons) {
   }
 
   function records(view, model) {
-    const actions = view.path === '/github' ? button('Open GitHub', 'github-open', 'ExternalLink', 'primary') : model.action ? button(model.action, 'create', 'Plus', 'primary') : '';
+    const actions = view.path === '/github' ? tools(
+      view.github?.can_sync && view.github.repository_full_name ? button('Sync repository','github-sync','RefreshCw') : '',
+      view.github?.repository_full_name ? button('Open GitHub', 'github-open', 'ExternalLink', 'primary') : go('Integrations','/integrations','Plug')) : model.action ? button(model.action, 'create', 'Plus', 'primary') : '';
     const table = `<div class="table-wrap"><table><thead><tr>${model.columns.map(column => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead><tbody>${model.rows.map(item => `<tr><td>${item.route ? go(item.title, item.route, '', 'plain') : item.action ? button(item.title, item.action, '', 'plain') : escape(item.title)}</td>${item.cells.map((cell, index) => `<td>${index === (model.statusIndex ?? 0) ? badge(cell) : escape(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const board = view.path === '/tasks' && view.board;
     const lanes = `<div class="board">${['To do', 'In progress', 'Blocked', 'Done'].map(label => {
@@ -234,16 +236,16 @@ function desktopViews(icons) {
     if (connection?.configured === false) return {name, graphic, text:'Ask your server administrator to configure ' + name + ' OAuth.', status:'Setup required'};
     if (connection?.confirmation) return {name, graphic, text:connection.team + ' · ' + connection.channel, status:'Pending', action:'slack-confirm', label:'Confirm channel'};
     if (connection?.connected) {
-      const text = github ? connection.github_login : [connection.team,connection.channel].filter(Boolean).join(' · ');
-      return {name,graphic,text,status:'Connected',action:github ? 'nav:/github' : connection.can_disconnect ? 'slack-manage' : '',label:github ? 'GitHub issues' : 'Disconnect Slack'};
+      const text = github ? (connection.repository_full_name || connection.github_login) : [connection.team,connection.channel].filter(Boolean).join(' · ');
+      return {name,graphic,text,status:'Connected',action:github ? (connection.repository_full_name ? 'nav:/github' : '') : connection.can_disconnect ? 'slack-manage' : '',label:github ? 'View GitHub' : 'Disconnect Slack'};
     }
     if (connection?.can_connect === false) return {name, graphic, text:'Ask a workspace manager to connect ' + name + '.', status:'Not connected'};
-    return { name, graphic, text:github ? 'Sync issues. GitHub requests read and write access to repositories.' : 'Get task and decision updates in a Slack channel.',
+    return { name, graphic, text:github ? 'Connect one repository for pull requests and issues. GitHub requests read and write access to repositories.' : 'Get task and decision updates in a Slack channel.',
       status:'Available', action:key + '-connect', label:'Connect ' + name };
   }
 
   function githubActions(view) {
-    return (view.github?.can_sync ? button('Sync repository','github-sync','RefreshCw') : '') +
+    return (view.github?.can_sync ? button(view.github.repository_full_name ? 'Sync repository' : 'Choose repository','github-sync','RefreshCw') : '') +
       (view.github?.can_disconnect ? button('Disconnect GitHub','github-disconnect') : '');
   }
 

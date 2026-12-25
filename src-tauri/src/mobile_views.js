@@ -306,9 +306,12 @@ function mobileViews(icons) {
     const graphic = model.icon || 'FileText';
     const action = view.path === '/history' || (view.path === '/team' &&
       !['owner','super_founder','founder'].includes(view.workspace.current_user_role)) ? '' : model.action ? button('Create', 'create', 'Plus', 'primary', true) :
-      view.path === '/github' ? button('Open GitHub', 'github-open', 'ExternalLink', 'plain', true) : '';
-    const header = heading(view.workspace.name, '', action);
-    const switches = view.path === '/tasks' ? switcher(view,[['All','All'],['Mine','Assigned to me'],['Others','Others'],['Unassigned','Unassigned']])
+      view.path === '/github' ? (view.github?.repository_full_name ? tools(
+        view.github.can_sync ? button('Sync repository','github-sync','RefreshCw','plain',true) : '',
+        button('Open GitHub', 'github-open', 'ExternalLink', 'plain', true)) : button('Integrations','nav:/integrations','Plug')) : '';
+    const header = heading(view.workspace.name, view.path === '/github' ? model.hint : '', action);
+    const switches = view.path === '/github' ? switcher(view, model.tabs.map(tab => [tab,tab]))
+      : view.path === '/tasks' ? switcher(view,[['All','All'],['Mine','Assigned to me'],['Others','Others'],['Unassigned','Unassigned']])
       : view.path === '/initiatives' ? initiativePanel(view, model)
       : view.path === '/team' ? switcher(view,[['Members','Members'],['Invitations','Invitations']])
       : view.path === '/sources' ? switcher(view,[['All','All'],['Files','Files'],['Connections','Connections']]) : '';
@@ -322,7 +325,7 @@ function mobileViews(icons) {
     });
     return content(header + switches +
       tools(button(view.filter || 'Filter', 'filter', 'Filter'), button(view.sort || 'Sort', 'sort', 'SlidersHorizontal')) +
-      (list.length ? card(list) : state('Search', model.empty || 'No matching records', 'Change the selected filter.',
+      (list.length ? card(list) : state('Search', model.empty || 'No matching records', view.path === '/github' && !view.filter ? '' : 'Change the selected filter.',
         view.filter ? button('Clear filters', 'clear-filter') : '')));
   }
 
