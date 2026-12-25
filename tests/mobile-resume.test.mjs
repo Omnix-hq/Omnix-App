@@ -43,3 +43,40 @@ test('saved pages discard expired entries and cap the number of retained views',
   assert.deepEqual(Object.keys(pages), Array.from({ length: 8 }, (_, index) => '/page-' + (index + 2)));
   assert.equal(resume.fresh(pages['/page-9']), true);
 });
+
+const NOW = 1_767_225_600_000;
+const DAY = 24 * 60 * 60 * 1000;
+
+// The helper reads Date.now() from its own context, so the clock is fixed there.
+function resumeAt(now, storage) {
+  const atTime = vm.runInNewContext(`Date.now = () => ${now}; (${source.trim()})`);
+  return atTime(storage);
+}
+
+test('only a page saved less than a day ago, and not in the future, is fresh', () => {
+  const resume = resumeAt(NOW, memoryStorage());
+  assert.equal(resume.fresh({ updated: NOW }), true);
+  assert.equal(resume.fresh({ updated: NOW - DAY + 1 }), true);
+  assert.equal(resume.fresh({ updated: NOW - DAY }), false);
+  assert.equal(resume.fresh({ updated: NOW + 1 }), false);
+  assert.equal(resume.fresh({ updated: NOW + DAY }), false);
+  for (const updated of [undefined, null, '1767225600000', Number.NaN, Infinity, -Infinity]) {
+    assert.equal(resume.fresh({ updated }), false, String(updated));
+  }
+  assert.equal(resume.fresh(undefined), false);
+  assert.equal(resume.fresh(null), false);
+});
+
+test('a page dated tomorrow is dropped without touching another account', () => {
+  const storage = memoryStorage();
+  const resume = resumeAt(NOW, storage);
+  resume.savePage('alex', 'engineering', '/tomorrow', { updated: NOW + DAY });
+  resume.savePage('sam', 'engineering', '/inbox', { updated: NOW + DAY });
+  resume.saveDraft('sam', 'engineering', '/chat', 'Sam’s draft');
+  resume.savePage('alex', 'engineering', '/now', { updated: NOW });
+
+  assert.deepEqual(Object.keys(resume.read('alex', 'engineering').pages), ['/now']);
+  assert.equal(resume.fresh(resume.read('alex', 'engineering').pages['/now']), true);
+  assert.deepEqual(Object.keys(resume.read('sam', 'engineering').pages), ['/inbox']);
+  assert.equal(resume.draft('sam', 'engineering', '/chat'), 'Sam’s draft');
+});
