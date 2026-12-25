@@ -11,6 +11,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -179,6 +181,36 @@ public final class ControlActivity extends ComponentActivity {
     private final ExecutorService discovery = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Runnable refresh = this::refresh;
+    private final SavedReconnect reconnect = new SavedReconnect();
+    private boolean manuallyDisconnected;
+    private final Runnable retrySaved = this::retrySaved;
+    private ConnectivityManager.NetworkCallback networkCallback;
+
+    private void retrySaved() {
+        if (!active || !reconnect.waiting() || panel != Panel.DEVICES || client != null
+                || accountConnecting || !remembered || needsLocalNetworkPermission()) return;
+        pairingLink = savedPairingLink;
+        connect();
+    }
+
+    private void watchNetwork() {
+        var manager = getSystemService(ConnectivityManager.class);
+        if (manager == null) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                if (this != networkCallback || !active || !reconnect.waiting() || client != null) return;
+                handler.removeCallbacks(retrySaved);
+                handler.postDelayed(retrySaved, 500);
+            }
+        };
+        manager.registerDefaultNetworkCallback(networkCallback, handler);
+    }
+
+    private void cancelRetries() {
+        handler.removeCallbacks(retrySaved);
+        reconnect.reset();
+    }
+
     private final Runnable discover = this::discoverDevices;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override
@@ -325,6 +357,7 @@ public final class ControlActivity extends ComponentActivity {
     private boolean remembered;
     private String pairingLink;
     private String savedPairingLink;
+    private String savedComputerName;
     private String currentId;
     private String connectionError;
     private List<TerminalClient.Terminal> terminals = Collections.emptyList();
@@ -335,6 +368,7 @@ public final class ControlActivity extends ComponentActivity {
     private TextView pairingCodeLabel;
     private TextView pairingError;
     private Button pairingNetworkSettings;
+    private Button stopRetrying;
     private final List<View> pairingInputs = new ArrayList<>();
     private EditText linkField;
     private EditText input;
@@ -442,6 +476,7 @@ public final class ControlActivity extends ComponentActivity {
         terminalTextSize = Math.max(11, Math.min(22, preferences.getInt("font", 14)));
         followOutput = preferences.getBoolean("followOutput", true);
         savedPairingLink = store.load();
+        savedComputerName = store.computerName();
         pairingLink = savedPairingLink;
         remembered = !savedPairingLink.isEmpty();
         try {
@@ -500,14 +535,16 @@ public final class ControlActivity extends ComponentActivity {
     protected void onStart() {
         super.onStart();
         active = true;
+        watchNetwork();
         if (panel == Panel.NOTIFICATIONS) showNotifications();
         else if (panel == Panel.ACCOUNT) showAccount();
         else updateNotificationBell();
         pushRenewed = false;
         renewPushIfNeeded();
         if (connected) scheduleRefresh(0);
-        else if (client == null && panel == Panel.DEVICES && remembered && connectionError == null
-                && isCurrentPairing(savedPairingLink) && !needsLocalNetworkPermission()) {
+        else if (client == null && panel == Panel.DEVICES && remembered && !manuallyDisconnected
+                && (connectionError == null || reconnect.waiting())
+                && isSavedCredential(savedPairingLink) && !needsLocalNetworkPermission()) {
             pairingLink = savedPairingLink;
             connect();
         } else {
@@ -518,6 +555,11 @@ public final class ControlActivity extends ComponentActivity {
     @Override
     protected void onStop() {
         active = false;
+        handler.removeCallbacks(retrySaved);
+        if (networkCallback != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+            networkCallback = null;
+        }
         dismissCommandReview();
         phoneApproval.lock();
         if (verifying != null) verifying.cancel();
@@ -1048,10 +1090,10 @@ public final class ControlActivity extends ComponentActivity {
             LinearLayout form = scrollingContent();
             pageHeading(form, Section.DEVICES, null);
             LinearLayout card = insetGroup();
-            card.addView(heading("Connected computer", 19));
-            String route = connectedRoutes.isEmpty() ? "Active connection"
+            card.addView(heading(connectingName, 19));
+            String route = connectedRoutes.isEmpty() ? "Omux"
                     : TailscaleSession.isRemote(connectedRoutes.get(0).host()) ? "Tailscale" : "Local network";
-            TextView connectedVia = label(route, 15, accent(Section.TERMINAL));
+            TextView connectedVia = label("Connected · " + route, 15, accent(Section.TERMINAL));
             connectedVia.setTypeface(null, Typeface.BOLD);
             place(card, connectedVia, 8);
             place(card, button("View workspaces", true, () -> { inbox = false; showTerminals(); }), 18);
@@ -1065,16 +1107,20 @@ public final class ControlActivity extends ComponentActivity {
         LinearLayout form = scrollingContent();
         pageHeading(form, Section.DEVICES, "Connect over local Wi-Fi or Tailscale.");
         addPairingFeedback(form);
-        boolean saved = remembered && !savedPairingLink.isEmpty() && isCurrentPairing(savedPairingLink);
+        boolean saved = remembered && !savedPairingLink.isEmpty() && isSavedCredential(savedPairingLink);
         if (saved || !macs.isEmpty()) {
             place(form, heading("Your computers", 17), 22);
             if (saved) {
-                View reconnect = deviceRow("Saved computer", "Tap to reconnect", () -> {
+                Pairing credential = Pairing.parse(savedPairingLink);
+                String name = savedComputerName.isBlank() ? credential.host() : savedComputerName;
+                String route = TailscaleSession.isRemote(credential.host()) ? "Tailscale" : "Local network";
+                View savedRow = deviceRow(name, route + " · Tap to reconnect", () -> {
+                    cancelRetries();
                     pairingLink = savedPairingLink;
                     connect();
                 });
-                pairingInputs.add(reconnect);
-                place(form, reconnect, 10);
+                pairingInputs.add(savedRow);
+                place(form, savedRow, 10);
             }
             for (OmnixAccount.Mac mac : macs) {
                 View row = deviceRow(mac.name(), "Pair from Mobile Access on this computer", this::showAddDevice);
@@ -1124,7 +1170,7 @@ public final class ControlActivity extends ComponentActivity {
         updatePairingFeedback();
     }
 
-    private static boolean isCurrentPairing(String link) {
+    private static boolean isSavedCredential(String link) {
         try { return !Pairing.parse(link).invitation(); }
         catch (IllegalArgumentException ignored) { return false; }
     }
@@ -1144,6 +1190,8 @@ public final class ControlActivity extends ComponentActivity {
         place(form, pairingError, 12);
         pairingNetworkSettings = button("Open Android settings", false, this::openAppSettings);
         place(form, pairingNetworkSettings, 8);
+        stopRetrying = button("Stop retrying", false, () -> disconnect(null));
+        place(form, stopRetrying, 8);
     }
 
     private void updatePairingFeedback() {
@@ -1154,6 +1202,7 @@ public final class ControlActivity extends ComponentActivity {
         pairingError.setText(connectionError);
         pairingNetworkSettings.setVisibility(connectionError != null && needsLocalNetworkPermission()
                 ? View.VISIBLE : View.GONE);
+        stopRetrying.setVisibility(!connecting && reconnect.waiting() ? View.VISIBLE : View.GONE);
         pairingProgress.setVisibility(connecting ? View.VISIBLE : View.GONE);
         pairingCodeLabel.setVisibility(connecting && pairingCode != null ? View.VISIBLE : View.GONE);
         pairingCodeLabel.setText(pairingCode);
@@ -1177,6 +1226,7 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     private void showAddDevice() {
+        cancelRetries();
         panel = Panel.ADD_DEVICE;
         connectionError = null;
         page("Devices", "Back", this::leaveAddDevice);
@@ -1276,7 +1326,6 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     private void connect() {
-        connectingName = "paired Mac";
         if (client != null || accountConnecting) return;
         Pairing pairing;
         try {
@@ -1285,11 +1334,12 @@ public final class ControlActivity extends ComponentActivity {
             showPairingError(error.getMessage());
             return;
         }
+        connectingName = pairingLink.equals(savedPairingLink) && !savedComputerName.isBlank()
+                ? savedComputerName : pairing.host();
         if (needsLocalNetworkPermission()) {
             localNetworkPermission.launch(LOCAL_NETWORK_PERMISSION);
             return;
         }
-        connectionError = null;
         connectCandidate(List.of(pairing), 0, true, null);
     }
 
@@ -1307,6 +1357,9 @@ public final class ControlActivity extends ComponentActivity {
     private void connectCandidate(List<Pairing> routes, int index, boolean remember, String selectedDevice) {
         List<Pairing> candidates = index == 0 ? new java.util.ArrayList<>(routes) : routes;
         if (index == 0) candidates.sort(java.util.Comparator.comparing(route -> TailscaleSession.isRemote(route.host())));
+        handler.removeCallbacks(retrySaved);
+        manuallyDisconnected = false;
+        connectionError = null;
         TerminalClient attempt = new TerminalClient();
         pairingCode = null;
         client = attempt;
@@ -1320,12 +1373,16 @@ public final class ControlActivity extends ComponentActivity {
                     pairingCode = code;
                     if (pairingProgress != null) updatePairingFeedback();
                 }));
-                List<TerminalClient.Terminal> list = attempt.sessions();
+                // Save the authenticated credential even if the first workspace request fails.
+                // An invitation is single-use and cannot be redeemed a second time.
                 runOnUiThread(() -> {
                     if (client != attempt) return;
+                    String name = attempt.computerName();
+                    connectingName = name.isEmpty() ? credential.host() : name;
                     if (remember) {
                         pairingLink = credential.link();
-                        if (store.save(pairingLink)) {
+                        if (store.save(pairingLink, name)) {
+                            savedComputerName = name;
                             savedPairingLink = pairingLink;
                             remembered = true;
                         } else {
@@ -1333,6 +1390,11 @@ public final class ControlActivity extends ComponentActivity {
                         }
                     }
                     pairingCode = null;
+                });
+                List<TerminalClient.Terminal> list = attempt.sessions();
+                runOnUiThread(() -> {
+                    if (client != attempt) return;
+                    cancelRetries();
                     terminals = list;
                     deviceID = selectedDevice == null ? pairingFingerprint(credential) : selectedDevice;
                     connectedRoutes = List.of(credential);
@@ -1350,20 +1412,31 @@ public final class ControlActivity extends ComponentActivity {
                     if (index + 1 < candidates.size()) {
                         connectCandidate(candidates, index + 1, remember, selectedDevice);
                     } else {
-                        disconnect(pairingFailure(candidates.get(index).invitation(), pairingCode != null));
+                        Pairing route = candidates.get(index);
+                        ConnectionFailure failure = ConnectionFailure.classify(
+                                attempt.stage(), error, route.invitation(), pairingCode != null);
+                        boolean saved = remember && !route.invitation() && route.link().equals(savedPairingLink);
+                        long delay = reconnect.afterFailure(failure, saved);
+                        String message = failure.message(TailscaleSession.isRemote(route.host()));
+                        if (active && delay > 0 && panel == Panel.DEVICES) {
+                            message += " Retrying in " + (delay / 1000) + " seconds.";
+                            handler.postDelayed(retrySaved, delay);
+                        } else if (reconnect.waiting()) {
+                            message += " Omux will retry when the network changes.";
+                        }
+                        disconnect(message, failure == ConnectionFailure.WORKSPACES);
                     }
                 });
             }
         });
     }
 
-    static String pairingFailure(boolean invitation, boolean codeShown) {
-        if (codeShown) return "Pairing didn’t finish. Create a new invitation in Mobile Access and try again.";
-        if (invitation) return "Check your network and use a fresh invitation from Mobile Access. Invitations expire after two minutes.";
-        return "Check Mobile Access and use the same Wi-Fi or Tailscale. If this phone isn’t listed on your Mac, create a new invitation and pair again.";
-    }
-
     private void showAccount() {
+        if (reconnect.waiting()) {
+            cancelRetries();
+            connectionError = null;
+            manuallyDisconnected = true;
+        }
         panel = Panel.ACCOUNT;
         page("", "Back", connected ? this::showTerminals : this::showPairing);
         LinearLayout form = scrollingContent();
@@ -1672,8 +1745,14 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     private void disconnect(String error) {
+        cancelRetries();
+        manuallyDisconnected = error == null;
+        disconnect(error, false);
+    }
+
+    private void disconnect(String error, boolean rebuildDevices) {
         dismissCommandReview();
-        boolean inPairingForm = !connected && pairingProgress != null;
+        boolean inPairingForm = !rebuildDevices && !connected && pairingProgress != null;
         closeBrowserPreview();
         handler.removeCallbacks(refresh);
         phoneApproval.lock();
@@ -1705,13 +1784,18 @@ public final class ControlActivity extends ComponentActivity {
         runOnUiThread(() -> {
             if (client != attempt) return;
             if (!active || !connected || connectedRoutes.isEmpty()) {
+                boolean resume = !active && connected && !accountConnection && !connectedRoutes.isEmpty()
+                        && connectedRoutes.get(0).link().equals(savedPairingLink);
                 disconnect(message);
+                if (resume) reconnect.afterFailure(ConnectionFailure.UNREACHABLE, true);
                 return;
             }
             List<Pairing> routes = connectedRoutes;
             String device = deviceID;
             boolean guest = !accountConnection;
             openNotificationAfterRefresh = false;
+            phoneApproval.lock();
+            dismissCommandReview();
             attempt.close();
             client = null;
             connected = false;

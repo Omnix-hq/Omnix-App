@@ -43,6 +43,8 @@ final class TerminalClient implements Closeable {
     volatile EmbeddedNetwork.Route embedded;
     private volatile Socket socket = new Socket();
     private boolean closed;
+    private ConnectionFailure.Stage stage = ConnectionFailure.Stage.ROUTE;
+    ConnectionFailure.Stage stage() { return stage; }
     private static final String KEY_ALIAS = "omux-device-proof-v2";
     // Network.framework supplies an empty exporter context. TLS 1.2 distinguishes it from an absent context.
     private static final byte[] EXPORTER_CONTEXT = new byte[0];
@@ -50,6 +52,8 @@ final class TerminalClient implements Closeable {
     private static final String CONFIRMATION_LABEL = "EXPORTER-omux-pairing-confirmation-v2";
     private byte[] proof;
     private String pairingCode;
+    private String computerName = "";
+    String computerName() { return computerName; }
     private volatile String trustedSession;
     String trustedSession() { return trustedSession; }
 
@@ -92,6 +96,7 @@ final class TerminalClient implements Closeable {
 
     Pairing connect(Pairing pairing, Consumer<String> onPairingCode) throws IOException, JSONException {
         try {
+            stage = ConnectionFailure.Stage.DEVICE_KEY;
             KeyStore.PrivateKeyEntry identity = deviceIdentity();
             establish(socket, pairing);
             Pairing credential = pairing;
@@ -116,12 +121,20 @@ final class TerminalClient implements Closeable {
                 }
                 establish(next, credential);
             }
+            stage = ConnectionFailure.Stage.DEVICE_KEY;
             Signature signature = Signature.getInstance("SHA256withECDSA");
             signature.initSign(identity.getPrivateKey());
             signature.update(proof);
-            JSONObject authentication = request("authenticate", null, Base64.getEncoder().encodeToString(signature.sign()));
+            String signedProof = Base64.getEncoder().encodeToString(signature.sign());
+            stage = ConnectionFailure.Stage.AUTHENTICATION;
+            JSONObject authentication = request("authenticate", null, signedProof);
             if (!authentication.getBoolean("accepted")) throw new IOException("The Mac rejected this device.");
             viewOnly = authentication.optBoolean("viewOnly", true);
+            if (authentication.opt("computerName") instanceof String name) {
+                computerName = name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "").strip();
+                if (computerName.length() > 120) computerName = "";
+            }
+            stage = ConnectionFailure.Stage.WORKSPACES;
             return credential;
         } catch (GeneralSecurityException error) {
             throw new IOException("The phone couldn’t access its Omux pairing key.", error);
@@ -148,7 +161,11 @@ final class TerminalClient implements Closeable {
 
     private void establish(Socket socket, Pairing pairing) throws IOException {
         if (embedded != null) embedded.connect(socket, pairing, TIMEOUT_MS);
-        else socket.connect(new InetSocketAddress(pairing.host(), pairing.port()), TIMEOUT_MS);
+        else {
+            stage = ConnectionFailure.Stage.SOCKET;
+            socket.connect(new InetSocketAddress(pairing.host(), pairing.port()), TIMEOUT_MS);
+        }
+        stage = ConnectionFailure.Stage.SECURE_CHANNEL;
         socket.setSoTimeout(TIMEOUT_MS);
         socket.setTcpNoDelay(true);
 
