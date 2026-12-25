@@ -12,7 +12,7 @@ const dialog = byId('task-dialog');
 const editedGoal = byId('edited-goal');
 const newTask = byId('new-task');
 const retryRefresh = byId('retry-refresh');
-const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const authError = 'Return to the signed-in Omnix workspace and reopen Spark.';
 const labels = {
   queued: 'Queued', running: 'Checking sources', scheduled: 'Scheduled', paused: 'Paused',
@@ -61,6 +61,7 @@ function button(text, action, className) {
 
 const now = () => Date.now() / 1000;
 const date = time => timestamp.format(time * 1000);
+const cadence = task => task.quick ? 'Quick test' : task.daily ? 'Daily' : 'On request';
 const currentTask = () => tasks.find(task => task.id === selected);
 const errorText = (error, fallback) => typeof error === 'string' && error.trim() ? error : fallback;
 
@@ -164,7 +165,7 @@ function showTask(id) {
 }
 
 function renderList() {
-  const key = JSON.stringify([selected, tasks.map(task => [task.id, task.goal, task.status, task.daily])]);
+  const key = JSON.stringify([selected, tasks.map(task => [task.id, task.goal, task.status, cadence(task)])]);
   if (key === listKey) return;
   listKey = key;
   const active = document.activeElement;
@@ -176,7 +177,7 @@ function renderList() {
     row.dataset.key = task.id;
     row.tabIndex = task.id === listCursor ? 0 : -1;
     if (task.id === selected) row.setAttribute('aria-current', 'true');
-    row.append(element('strong', task.goal), element('span', labels[task.status] + (task.daily ? ' · Daily' : ''), 'task-meta'));
+    row.append(element('strong', task.goal), element('span', labels[task.status] + ' · ' + cadence(task), 'task-meta'));
     item.append(row);
     return item;
   });
@@ -227,6 +228,12 @@ function render() {
 }
 
 function taskNote(task, time) {
+  if (task.quick && task.status === 'scheduled') {
+    return 'Baseline saved. Spark will check once more, then stop. Run now brings the second check forward.';
+  }
+  if (task.status === 'completed' && task.quick && task.runs.length === 2) {
+    return 'Quick test complete. No more checks are scheduled.';
+  }
   if (task.status === 'queued') {
     const retries = task.runs.at(-1)?.steps.filter(step => !step.outcome && step.attempts && step.due_at > time) || [];
     if (retries.length) return 'A source check is waiting to retry. Next retry ' + date(Math.min(...retries.map(step => step.due_at))) + '.';
@@ -249,7 +256,7 @@ function renderTask(task, openRuns, time) {
   title.tabIndex = -1;
   const status = element('strong', labels[task.status], 'task-status');
   status.dataset.status = task.status;
-  const timing = task.status === 'scheduled' ? 'Next check ' + date(task.due_at) : (task.daily ? 'Every day' : 'On request');
+  const timing = task.status === 'scheduled' ? 'Next check ' + date(task.due_at) : cadence(task);
   const meta = element('div', undefined, 'task-meta');
   meta.append(status, element('span', timing), element('span', 'Expires ' + date(task.expires_at)));
   const controls = element('div', undefined, 'actions');
@@ -282,11 +289,12 @@ function renderTask(task, openRuns, time) {
   history.append(element('h3', 'Latest run'));
   if (latest) {
     history.append(renderRun(task, latest, time));
+    if (task.runs.length > 1) history.append(element('h3', 'Check history', 'history-heading'));
     for (const run of task.runs.slice(0, -1).reverse()) {
       const disclosure = element('details');
       disclosure.dataset.run = run.id;
       disclosure.open = openRuns.has(run.id);
-      const summary = element('summary', date(run.started_at) + ' · ' + labels[run.status]);
+      const summary = element('summary', date(run.started_at) + ' · ' + runSummary(run));
       summary.dataset.key = 'run:' + run.id;
       disclosure.append(summary, renderRun(task, run, time, false));
       history.append(disclosure);
@@ -294,7 +302,9 @@ function renderTask(task, openRuns, time) {
   }
   detail.append(history);
 
-  const activity = element('section', undefined, 'detail-section');
+  const activity = element('details', undefined, 'detail-section');
+  activity.dataset.run = 'activity';
+  activity.open = openRuns.has('activity');
   const log = element('ol', undefined, 'activity');
   for (const event of [...task.activity].reverse()) {
     const row = element('li');
@@ -303,13 +313,40 @@ function renderTask(task, openRuns, time) {
     row.append(time, element('span', event.message), element('small', event.actor === 'user' ? 'You' : 'Spark', 'muted'));
     log.append(row);
   }
-  activity.append(element('h3', 'Activity'), log);
+  const activityTitle = element('summary', 'Activity log');
+  activityTitle.dataset.key = 'activity';
+  activity.append(activityTitle, log);
   detail.append(activity);
+}
+
+function runSummary(run) {
+  const summary = [labels[run.status]];
+  for (const status of ['changed', 'unchanged', 'baseline', 'failed']) {
+    const count = run.steps.filter(step => step.outcome?.status === status).length;
+    if (count) summary.push(count + ' ' + (status === 'baseline' ? (count === 1 ? 'baseline' : 'baselines') : status));
+  }
+  return summary.join(' · ');
+}
+
+function evidenceText(task, run, index, outcome) {
+  if (outcome.error) return outcome.error;
+  const size = outcome.bytes.toLocaleString() + ' bytes';
+  if (outcome.status !== 'changed') return date(outcome.at) + ' · ' + size;
+  // Failed reads never replace the saved digest. Compare with the last success.
+  for (let i = task.runs.indexOf(run) - 1; i >= 0; i--) {
+    const previous = task.runs[i].steps[index].outcome;
+    if (previous?.bytes == null) continue;
+    const delta = outcome.bytes - previous.bytes;
+    const difference = delta === 0 ? 'same size, different content'
+      : (delta > 0 ? '+' : '−') + Math.abs(delta).toLocaleString() + ' bytes';
+    return date(outcome.at) + ' · ' + size + ' · ' + difference + ' since ' + date(previous.at);
+  }
+  return date(outcome.at) + ' · ' + size;
 }
 
 function renderRun(task, run, time, showHeading = true) {
   const block = element('div');
-  if (showHeading) block.append(element('p', date(run.started_at) + ' · ' + labels[run.status], 'muted'));
+  if (showHeading) block.append(element('p', date(run.started_at) + ' · ' + runSummary(run), 'muted'));
   const evidence = element('ul', undefined, 'evidence');
   task.sources.forEach((source, index) => {
     const step = run.steps[index];
@@ -337,7 +374,7 @@ function renderRun(task, run, time, showHeading = true) {
     if (outcome) result.dataset.status = outcome.status;
     row.append(cite, result);
     if (outcome) {
-      row.append(element('small', outcome.error || date(outcome.at) + ' · ' + outcome.bytes.toLocaleString() + ' bytes', 'muted'));
+      row.append(element('small', evidenceText(task, run, index, outcome), 'muted'));
     } else if (label === 'Retry scheduled') {
       row.append(element('small', 'Next attempt ' + date(step.due_at), 'muted'));
     }
@@ -390,6 +427,7 @@ async function refresh() {
     else if (opening) announce(tasks.length ? 'Spark tasks loaded.' : 'Spark is ready. No tasks yet.');
     else if (!dialog.open && previous && task?.id === previous.id &&
       (task.status !== previous.status || taskNote(task, now()) !== taskNote(previous, now()))) {
+      if (!byId('feedback').hasAttribute('data-error')) feedback('feedback', '');
       announce(labels[task.status] + '. ' + taskNote(task, now()));
     }
   } catch (error) {
@@ -413,6 +451,7 @@ function markBusy() {
     else control.removeAttribute('aria-disabled');
   }
   editedGoal.readOnly = saving;
+  byId('use-example').disabled = saving || !!byId('goal').value || !!byId('sources').value;
 }
 
 async function mutate(payload, { onSaved, inDialog = false } = {}) {
@@ -548,15 +587,32 @@ retryRefresh.addEventListener('click', async () => {
 
 function syncDuration() {
   const duration = byId('duration');
-  const daily = byId('schedule').value === 'daily';
+  const mode = byId('schedule').value;
+  const daily = mode === 'daily';
+  byId('schedule-help').textContent = mode === 'quick'
+    ? 'Check now, then check once more 30 seconds after a successful first run. Keep Omnix open.'
+    : daily ? 'Check now and every 24 hours until expiry. A failed run waits for your review.'
+      : 'Check now. Use Run now to compare again before expiry.';
   duration.options[0].disabled = daily;
   if (daily && duration.value === '1') duration.value = '7';
 }
 
+byId('use-example').addEventListener('click', () => {
+  byId('goal').value = 'Check the example page twice';
+  byId('sources').value = 'https://example.org/';
+  byId('schedule').value = 'quick';
+  byId('duration').value = '1';
+  createForm.dispatchEvent(new Event('input'));
+  syncDuration();
+  byId('goal').focus();
+});
+
+syncDuration();
 byId('schedule').addEventListener('change', syncDuration);
 createForm.addEventListener('input', () => {
   creating = true;
   createId = undefined;
+  markBusy();
 });
 createForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -567,7 +623,7 @@ createForm.addEventListener('submit', event => {
   creating = true;
   mutate({
     kind: 'create', id, goal: data.get('goal'), urls: data.get('sources').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
-    daily: data.get('schedule') === 'daily', days: Number(data.get('duration')),
+    daily: data.get('schedule') === 'daily', quick: data.get('schedule') === 'quick', days: Number(data.get('duration')),
   }, {
     onSaved: () => {
       if (createId !== id) return;

@@ -137,6 +137,9 @@ input, select, textarea {
   width: 100%;
   min-width: 0;
 }
+.form-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem; margin-bottom: .4rem; }
+.form-heading label { margin: 0; }
+#use-example { font-size: .9rem; font-weight: 600; color: var(--accent); }
 #goal { margin-bottom: 1rem; }
 textarea { display: block; resize: vertical; }
 .hint { margin-top: .4rem; }
@@ -153,6 +156,10 @@ textarea { display: block; resize: vertical; }
 .source-link span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .source-link:hover { text-decoration: underline; background: transparent; }
 .result { font-weight: 600; }
+.history-heading { margin-top: 1.25rem; }
+.detail-section details, details.detail-section { border-top: 1px solid var(--line); }
+details.detail-section > summary { font-weight: 650; }
+.evidence small { font-variant-numeric: tabular-nums; }
 .activity li { display: flex; flex-wrap: wrap; gap: .25rem .65rem; overflow-wrap: anywhere; }
 .activity time { flex: 0 0 auto; }
 summary { cursor: pointer; padding: .55rem 0; }

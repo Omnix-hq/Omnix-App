@@ -14,6 +14,11 @@ use uuid::Uuid;
 const PANEL: &str = "spark";
 const PAGE: &str = "spark.html";
 const PROFILE: &str = "https://www.omni-x.co.in/api/profile";
+// /profile can include a 300,000-character inline avatar. Bound the whole
+// response, but deserialize only identity fields and never persist the body.
+const MAX_PROFILE_BYTES: usize = 384 * 1024;
+const PROFILE_ERROR: &str =
+    "Spark couldn’t verify your Omnix profile. Check your connection and try again.";
 const AUTH_ERROR: &str = "Return to the signed-in Omnix workspace and reopen Spark.";
 const STATE_ERROR: &str = "Spark is unavailable. Restart Omnix and try again.";
 
@@ -203,22 +208,38 @@ async fn account_for(token: &str, expected: &str) -> Result<Account, &'static st
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|_| AUTH_ERROR)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(AUTH_ERROR);
+        .map_err(|_| PROFILE_ERROR)?;
+    match response.status() {
+        reqwest::StatusCode::OK => (),
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+            return Err(AUTH_ERROR);
+        }
+        _ => return Err(PROFILE_ERROR),
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| AUTH_ERROR)? {
-        if bytes.len() + chunk.len() > 65_536 {
-            return Err(AUTH_ERROR);
+    while let Some(chunk) = response.chunk().await.map_err(|_| PROFILE_ERROR)? {
+        if bytes.len() + chunk.len() > MAX_PROFILE_BYTES {
+            return Err(PROFILE_ERROR);
         }
         bytes.extend_from_slice(&chunk);
     }
-    let profile: Value = serde_json::from_slice(&bytes).map_err(|_| AUTH_ERROR)?;
+    verified_account(&bytes, expected, expires_at)
+}
+
+fn verified_account(
+    bytes: &[u8],
+    expected: Uuid,
+    expires_at: u64,
+) -> Result<Account, &'static str> {
+    #[derive(serde::Deserialize)]
+    struct Profile<'a> {
+        user_id: Option<&'a str>,
+        id: Option<&'a str>,
+    }
+    let profile: Profile = serde_json::from_slice(bytes).map_err(|_| PROFILE_ERROR)?;
     let id = profile
-        .get("user_id")
-        .or_else(|| profile.get("id"))
-        .and_then(Value::as_str)
+        .user_id
+        .or(profile.id)
         .and_then(|id| Uuid::parse_str(id).ok())
         .filter(|id| *id == expected)
         .ok_or(AUTH_ERROR)?;
@@ -450,6 +471,27 @@ mod tests {
             id: id.into(),
             expires_at,
         }
+    }
+
+    #[test]
+    fn large_profile_avatars_do_not_block_matching_accounts() {
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let profile = serde_json::to_vec(&serde_json::json!({
+            "user_id": user.to_string(), "id": other.to_string(),
+            "avatar_url": "a".repeat(300_000),
+        }))
+        .unwrap();
+        assert!(profile.len() <= MAX_PROFILE_BYTES);
+        assert_eq!(
+            verified_account(&profile, user, 60).unwrap().id,
+            user.to_string()
+        );
+        assert!(matches!(
+            verified_account(&profile, other, 60),
+            Err(AUTH_ERROR)
+        ));
+        assert!(verified_account(b"{}", user, 60).is_err());
     }
 
     #[test]
