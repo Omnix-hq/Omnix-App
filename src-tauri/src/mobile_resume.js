@@ -16,8 +16,12 @@ function mobileResume(storage) {
     } catch { /* Resume is optional when device storage is full or disabled. */ }
   }
 
+  // A page dated in the future (for example after the device clock moved back) is not fresh.
   function fresh(entry) {
-    return entry && Date.now() - entry.updated < day;
+    const updated = entry?.updated;
+    if (typeof updated !== 'number' || !Number.isFinite(updated)) return false;
+    const age = Date.now() - updated;
+    return age >= 0 && age < day;
   }
 
   function savePage(user, workspace, route, entry) {
