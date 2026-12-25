@@ -13,9 +13,29 @@ function transport() {
   window.reads = [];
   return {
     context: () => account,
-    async get(url) {
+    async get(url, { signal } = {}) {
       window.reads.push(url);
+      if (url === '/profile' && location.search === '?network' && window.reads.filter(u => u === url).length === 1) {
+        throw new TypeError('Load failed');
+      }
       if (url === '/workspaces' || url === '/workspaces/hierarchy') {
+        const mode = location.search.slice(1);
+        const attempt = window.reads.filter(read => read === url).length;
+        // Model a network response after the UI has joined the prefetch.
+        if (mode && location.pathname === '/dashboard') await new Promise(resolve => setTimeout(resolve, 60));
+        if (mode === 'stalled' && attempt === 1) {
+          return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+        }
+        if (mode === 'network' && attempt === 1) throw new TypeError('Load failed');
+        if (mode === 'server' && attempt === 1) throw Object.assign(Error(), { status: 503 });
+        if (mode === 'denied') throw Object.assign(Error(), { status: 403 });
+        if (mode === 'expired') throw Object.assign(Error(), { status: 401 });
+        if (mode === 'limited') throw Object.assign(Error(), { status: 429 });
+        if (mode === 'offline' && !navigator.onLine) {
+          window.failedOffline = true;
+          throw new TypeError('Offline');
+        }
+        if (['persistent', 'foreground'].includes(mode) && attempt <= 2) throw new TypeError('Load failed');
         return new Promise(resolve => {
           window.openWorkspace = (id = 'studio') => resolve([{ id, name: 'Studio' }]);
         });
@@ -55,6 +75,62 @@ async function check(browser, platform, width, reduced) {
   const skeleton = page.locator('.viewport > .skeleton');
   const tasks = page.getByText('Review the launch', { exact: true });
   try {
+    if (phone || width === 1280) {
+      const count = () => page.evaluate(() => window.reads.filter(url => url === '/workspaces' || url === '/workspaces/hierarchy').length);
+      const error = page.getByText('Couldn’t open your workspace', { exact: true });
+      const failures = ['network', 'server', 'stalled', 'persistent', 'denied', 'expired', 'limited', 'offline'];
+      if (phone) failures.push('foreground');
+      for (const failure of failures) {
+        if (failure === 'offline') await page.context().setOffline(true);
+        await page.goto(origin + '/dashboard?' + failure);
+        if (['denied', 'expired', 'limited'].includes(failure)) {
+          await error.waitFor();
+          if (failure === 'denied') await page.getByText(/You do not have permission/).waitFor();
+          if (failure === 'expired') await page.getByText(/Your session expired/).waitFor();
+          await page.evaluate(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+            window.dispatchEvent(new Event('online'));
+          });
+          assert.equal(await count(), 1);
+          assert.ok(await error.isVisible());
+          console.log(platform, 'startup preserved error', failure);
+          continue;
+        }
+        if (failure === 'offline') {
+          await page.getByText('Can’t reach your workspace', { exact: true }).waitFor();
+          await page.waitForFunction(() => window.failedOffline);
+          await page.context().setOffline(false);
+        } else if (failure === 'persistent' || failure === 'foreground') {
+          await error.waitFor();
+          assert.equal(await count(), 2);
+          if (failure === 'foreground') await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+          else await page.getByRole('button', { name: 'Try again' }).click();
+        } else {
+          await skeleton.waitFor();
+        }
+        await page.waitForFunction(() => !!window.openWorkspace, null, { timeout: 12000 });
+        await skeleton.waitFor();
+        assert.equal(await error.count(), 0);
+        assert.equal(await count(), ['persistent', 'foreground'].includes(failure) ? 3 : 2);
+        if (phone) assert.equal(await page.evaluate(() => window.reads.includes('/workspaces/hierarchy')), false);
+        await page.evaluate(() => window.openWorkspace());
+        await page.locator('#draft').waitFor();
+        if (failure === 'network') {
+          assert.equal(await page.evaluate(() => window.reads.filter(url => url === '/profile').length), 2);
+        }
+        if (phone && failure === 'network') {
+          // A saved workspace stays usable while its membership is rechecked.
+          await page.reload();
+          await page.locator('#draft').waitFor();
+          await page.waitForFunction(() => !!window.openWorkspace);
+          assert.equal(await count(), 2);
+          assert.equal(await error.count(), 0);
+          await page.evaluate(() => window.openWorkspace());
+        }
+        await page.evaluate(() => localStorage.clear());
+        console.log(platform, 'startup passed', failure);
+      }
+    }
     for (const route of ['/dashboard', '/chat?conversation=one', '/conversations', '/analytics', '/tasks?id=one', '/tasks']) {
       if (page.url().startsWith(origin)) await page.evaluate(() => localStorage.clear());
       await page.goto(origin + route);

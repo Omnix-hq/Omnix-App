@@ -38,7 +38,10 @@
         <h2 id="create-heading" tabindex="-1">Monitor public sources</h2>
         <p class="muted">Spark checks the sources you choose and reports when their content changes. Checks run while Omnix is open.</p>
         <form id="create-form">
-          <label for="goal">Task goal</label>
+          <div class="form-heading">
+            <label for="goal">Task goal</label>
+            <button type="button" id="use-example">Use quick test example</button>
+          </div>
           <input id="goal" name="goal" required maxlength="240" placeholder="Track changes to the release notes">
           <label for="sources">Sources</label>
           <textarea id="sources" name="sources" rows="4" maxlength="5300" required aria-describedby="source-help" placeholder="https://example.org/release-notes"></textarea>
@@ -46,8 +49,9 @@
           <div class="form-pair">
             <div>
               <label for="schedule">Check frequency</label>
-              <select id="schedule" name="schedule">
+              <select id="schedule" name="schedule" aria-describedby="schedule-help">
                 <option value="once">Once</option>
+                <option value="quick">Quick test · Two checks</option>
                 <option value="daily">Every day</option>
               </select>
             </div>
@@ -60,6 +64,7 @@
               </select>
             </div>
           </div>
+          <p class="hint" id="schedule-help"></p>
           <div class="actions">
             <button type="submit" class="primary">Create task</button>
           </div>

@@ -10,6 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 
+const QUICK_DELAY: u64 = 30;
 const DAY: u64 = 86_400;
 const MAX_TASKS: usize = 40;
 const MAX_SOURCES: usize = 5;
@@ -70,6 +71,8 @@ pub(crate) enum Request {
         goal: String,
         urls: Vec<String>,
         daily: bool,
+        #[serde(default)]
+        quick: bool,
         days: u64,
     },
     EditGoal {
@@ -90,6 +93,8 @@ pub(crate) struct Task {
     owner: String,
     goal: String,
     daily: bool,
+    #[serde(default)]
+    quick: bool,
     days: u64,
     expires_at: u64,
     due_at: u64,
@@ -310,6 +315,7 @@ impl Store {
                 goal,
                 urls,
                 daily,
+                quick,
                 days,
             } => {
                 let id = Uuid::parse_str(&id)
@@ -318,7 +324,7 @@ impl Store {
                 let goal = goal_text(goal)?;
                 let goal_digest = Sha256::digest(goal.as_bytes()).into();
                 let sources = sources(urls)?;
-                if !matches!(days, 1 | 7 | 30) || (daily && days == 1) {
+                if !matches!(days, 1 | 7 | 30) || (daily && (days == 1 || quick)) {
                     return Err("Choose a supported task duration.");
                 }
                 if let Some(saved) = next
@@ -328,6 +334,7 @@ impl Store {
                 {
                     if next.requests[&id].initial_goal_digest == Some(goal_digest)
                         && saved.daily == daily
+                        && saved.quick == quick
                         && saved.days == days
                         && saved
                             .sources
@@ -359,6 +366,7 @@ impl Store {
                     goal,
                     sources,
                     daily,
+                    quick,
                     days,
                     expires_at: time + days * DAY,
                     due_at: time,
@@ -773,11 +781,15 @@ impl Task {
             } else {
                 Status::Completed
             };
-            self.due_at = time + DAY;
-            self.status = if self.daily && !failed && self.due_at < self.expires_at {
+            // Only the initial successful run may schedule a quick comparison.
+            // Manual runs, retries and a resumed comparison never start a loop.
+            let completed = run.status;
+            let repeat = self.quick && self.runs.len() == 1;
+            self.due_at = time + if repeat { QUICK_DELAY } else { DAY };
+            self.status = if (self.daily || repeat) && !failed && self.due_at < self.expires_at {
                 Status::Scheduled
             } else {
-                run.status
+                completed
             };
             Some(if failed {
                 "Run finished with failed sources"
@@ -837,6 +849,7 @@ mod tests {
             goal: "Watch releases".into(),
             urls: urls.iter().map(|url| (*url).into()).collect(),
             daily,
+            quick: false,
             days: 7,
         }
     }
@@ -869,6 +882,89 @@ mod tests {
             digest: [digest; 32],
             bytes: 74,
         })
+    }
+
+    #[test]
+    fn quick_comparison_survives_restart_and_pause_then_stops() {
+        let dir = Directory::new();
+        let mut store = dir.open();
+        let id = Uuid::new_v4().to_string();
+        let quick = || Request::Create {
+            id: id.clone(),
+            goal: "Watch releases".into(),
+            urls: vec![URLS[0].into()],
+            daily: false,
+            quick: true,
+            days: 7,
+        };
+        store.request(OWNER, quick(), START).unwrap();
+        let job = store.claim(START).unwrap().unwrap();
+        store.finish(&job, evidence(1), START + 2).unwrap();
+        let task = store.request(OWNER, quick(), START + 3).unwrap().remove(0);
+        assert_eq!(task.status, Status::Scheduled);
+        assert_eq!(task.due_at, START + 32);
+        assert!(
+            store
+                .request(OWNER, creation(&id, false, &URLS[..1]), START + 3)
+                .is_err()
+        );
+        drop(store);
+        let mut store = dir.open();
+        assert!(store.claim(START + 31).unwrap().is_none());
+        let paused = change(&mut store, &task, Action::Pause, START + 31)
+            .unwrap()
+            .remove(0);
+        assert!(store.claim(START + 35).unwrap().is_none());
+        change(&mut store, &paused, Action::Resume, START + 36).unwrap();
+        let job = store.claim(START + 36).unwrap().unwrap();
+        store.finish(&job, evidence(2), START + 37).unwrap();
+        let task = store.tasks(OWNER).remove(0);
+        assert_eq!(task.runs.len(), 2);
+        assert_eq!(task.status, Status::Completed);
+        assert_eq!(
+            task.runs[1].steps[0].outcome.as_ref().unwrap().status,
+            OutcomeStatus::Changed
+        );
+        change(&mut store, &task, Action::RunNow, START + 40).unwrap();
+        let job = store.claim(START + 40).unwrap().unwrap();
+        store.finish(&job, evidence(2), START + 41).unwrap();
+        assert!(store.claim(START + DAY * 2).unwrap().is_none());
+        assert_eq!(store.tasks(OWNER)[0].runs.len(), 3);
+    }
+
+    #[test]
+    fn quick_checks_respect_cancellation_and_failed_baselines() {
+        for failed in [true, false] {
+            let dir = Directory::new();
+            let mut store = dir.open();
+            let mut create = creation(&Uuid::new_v4().to_string(), false, &URLS);
+            if let Request::Create { quick, .. } = &mut create {
+                *quick = true;
+            }
+            store.request(OWNER, create, START).unwrap();
+            let job = store.claim(START).unwrap().unwrap();
+            store.finish(&job, evidence(1), START + 1).unwrap();
+            let job = store.claim(START + 2).unwrap().unwrap();
+            store
+                .finish(
+                    &job,
+                    if failed {
+                        Err(ReadError::Redirect)
+                    } else {
+                        evidence(2)
+                    },
+                    START + 3,
+                )
+                .unwrap();
+            let task = store.tasks(OWNER).remove(0);
+            if failed {
+                assert_eq!(task.status, Status::Failed);
+            } else {
+                change(&mut store, &task, Action::Cancel, START + 4).unwrap();
+            }
+            assert!(store.claim(START + 60).unwrap().is_none());
+            assert_eq!(store.tasks(OWNER)[0].runs.len(), 1);
+        }
     }
 
     #[test]

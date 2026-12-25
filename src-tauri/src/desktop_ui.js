@@ -7,6 +7,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   const pages = new Map();
   const freshFor = 30_000;
   const retainFor = 180_000;
+  const readTimeout = 20_000;
+  const startupTimeout = 8_000;
+  const startupRetryDelay = 400;
   const api = { ...transport, get: cachedGet };
   const v = makeViews(icons);
   const data = makeData(api, v);
@@ -21,6 +24,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const homeRoute = '/dashboard';
   const phone = platform === 'ios' || platform === 'android';
+  const workspaceUrl = phone ? '/workspaces' : '/workspaces/hierarchy';
   const resume = phone ? makeResume?.(localStorage) : null;
   const updateKey = `omnix.appUpdate.available.${appVersion}`;
   const releaseVersion = /^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$/;
@@ -44,6 +48,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   let pageData;
   let dataError;
   let bootstrapError;
+  let retryOnReconnect = false;
   let session;
   let confirmedProfileUser;
   let workspaceRead;
@@ -117,6 +122,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
   }
 
+  function transientRead(error) {
+    return error instanceof TypeError || error?.name === 'AbortError' ||
+      [408, 500, 502, 503, 504].includes(error?.status);
+  }
+
   function cachedGet(url, { signal, workspace } = {}) {
     const account = transport.context();
     if (!account) return transport.get(url, { signal, workspace });
@@ -128,10 +138,24 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (current && Date.now() - current.updated < freshFor) return Promise.resolve(current.value);
 
     const entry = { user: account.user, workspace: scope };
-    const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), 20_000);
-    // Page navigation cancels rendering, while the shared read can warm the next page.
-    entry.pending = transport.get(url, { signal: timeout.signal, workspace }).then(value => {
+    // Share the retry with the document-start prefetch. Give a stalled launch
+    // a second chance within the normal read budget, using a fresh signal.
+    const startup = !state.workspace && (url === workspaceUrl || url === '/profile');
+    const read = async timeoutMs => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await transport.get(url, { signal: controller.signal, workspace });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    entry.pending = read(startup ? startupTimeout : readTimeout).catch(async error => {
+      if (!startup || !online || !transientRead(error)) throw error;
+      await new Promise(resolve => setTimeout(resolve, startupRetryDelay));
+      if (!online || reads.get(key) !== entry || transport.context()?.user !== account.user) throw error;
+      return read(readTimeout - startupTimeout - startupRetryDelay);
+    }).then(value => {
       if (reads.get(key) === entry) {
         entry.value = value;
         entry.updated = Date.now();
@@ -142,7 +166,6 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       rejectSparkSession(error, account);
       throw error;
     }).finally(() => {
-      clearTimeout(timer);
       entry.pending = null;
     });
     reads.set(key, entry);
@@ -157,7 +180,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const account = api.context();
     if (!account) return;
     const { user, workspace } = account;
-    api.get(phone ? '/workspaces' : '/workspaces/hierarchy').catch(() => {});
+    api.get(workspaceUrl).catch(() => {});
     api.get('/profile').catch(() => {});
     if (!workspace || stored('omnix.activeWorkspaceId.' + user) !== workspace) return;
     const path = location.pathname;
@@ -514,7 +537,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           const items = await api.get('/workspaces');
           if (Array.isArray(items)) return flatten(items);
         } catch (error) {
-          if ([401,403].includes(error?.status)) throw error;
+          // Only fall back for older servers without the flat endpoint.
+          if (![404, 405].includes(error?.status)) throw error;
         }
       }
       return flatten(await api.get('/workspaces/hierarchy'));
@@ -535,6 +559,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (!phone && state.profile) state.profile.avatar_url = null;
     booting = true;
     bootstrapError = '';
+    retryOnReconnect = false;
     const saved = resume?.read(context.user).workspace;
     const restored = resume?.fresh(saved) && saved.item.id === context.workspace;
     if (restored) {
@@ -583,7 +608,10 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         state.workspace = null;
         cachedPage = false;
       }
-      if (!state.workspace) bootstrapError = errorMessage(error);
+      if (!state.workspace) {
+        bootstrapError = errorMessage(error);
+        retryOnReconnect = transientRead(error);
+      }
     } finally {
       // Drop speculative reads if the saved workspace is no longer accessible.
       if (context.workspace && context.workspace !== state.workspace?.id) {
@@ -2140,6 +2168,12 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
   }
 
+  function recoverWorkspace() {
+    const account = api.context();
+    if (account && account.user === session?.user) bootstrap(account);
+    else checkSession();
+  }
+
   function checkSession() {
     if (phone && location.pathname === '/login') {
       if (session && transport.sessionUser() !== session.user) resume?.clear(session.user);
@@ -2257,12 +2291,13 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     window.addEventListener('offline', () => { online = false; render(); });
     window.addEventListener('online', () => {
       online = true;
-      if (phone && session) bootstrap(api.context() || session);
+      if (retryOnReconnect || (phone && session && !bootstrapError)) recoverWorkspace();
       else loadPage();
     });
     window.addEventListener('focus', refreshProvider);
     if (!resume) doc.addEventListener('visibilitychange', refreshProvider);
     if (resume) doc.addEventListener('visibilitychange', () => {
+      if (!doc.hidden && online && retryOnReconnect) return recoverWorkspace();
       if (state.path === '/dashboard' || (state.path === '/chat' && !state.thread) || state.path === '/more') return;
       if (!doc.hidden && host && api.context()?.user === state.user && !state.streaming && !state.busy) loadPage();
     });
