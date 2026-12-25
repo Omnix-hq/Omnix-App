@@ -812,7 +812,20 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
     if (!workspace || (!online && phone) || (!liveChat && path !== '/integrations' && !refresh && recent && Date.now() - recent.updated < freshFor)) return;
     try {
-      if (data.flags[path]) {
+      if (path === '/github') {
+        // Recheck parent access before displaying private repository content.
+        const read = (resource, query) => transport.get(data.integration(workspace.id, resource) + query,
+          {workspace: workspace.id, signal: pending.signal});
+        const github = await read('connection', '&include_pull_requests=true');
+        if (!valid()) return;
+        const issues = github?.repository_full_name && !github.inherited
+          ? await read('issues', '&repository=' + encodeURIComponent(github.repository_full_name)) : [];
+        if (valid()) {
+          state.github = github;
+          if (github?.inherited) state.tab = '';
+          pageData = [...data.array(github?.pull_requests), ...data.array(issues)];
+        }
+      } else if (data.flags[path]) {
         const list = await data.list(path, workspace.id, pending.signal, phone);
         if (valid()) pageData = path === '/tasks' ? list.map(item => ({ ...item, priority: item.priority || stored('omnix.desktop.priority.' + scopeKey() + '.' + item.id) })) : list;
       } else if (path === '/dashboard') {
@@ -890,13 +903,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
             return connection && { connected: !connection.confirmation, ...connection };
           } catch (error) {
             if (error?.status === 401) throw error;
+            if (provider === 'github' && error?.status === 404 && workspace.parent_workspace_id)
+              return {error:'GitHub requires access to the super workspace.'};
             return {error:providerError(label,error)};
           }
         };
         const [github, slack] = await Promise.all([readConnection('github','GitHub'),readConnection('slack','Slack')]);
         if (valid()) Object.assign(state,{github,slack});
       }
-      if (valid() && (data.flags[path] || ['/dashboard', '/conversations', '/notifications', '/analytics', '/integrations'].includes(path) || (path === '/chat' && state.thread))) {
+      if (valid() && path !== '/github' && (data.flags[path] || ['/dashboard', '/conversations', '/notifications', '/analytics', '/integrations'].includes(path) || (path === '/chat' && state.thread))) {
         const fields = {
           '/dashboard': ['work', 'attention'], '/chat': ['thread', 'messages'],
           '/conversations': ['channels', 'channel', 'messages', 'hasOlder'], '/integrations': ['github','slack'],
@@ -1276,7 +1291,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       if (phone && lane !== 'file') {
         showDialog('Add source', '<div class="menu-list">' + v.button('Local file','source-file','FileText','plain') +
           Object.entries(connectorNames).map(([key,name]) => v.button(name,'source-type:' + key,'FolderOpen','plain')).join('') +
-          v.button('GitHub issues','nav:/integrations','Github','plain') + '</div>');
+          v.button('GitHub','nav:/integrations','Github','plain') + '</div>');
         return;
       }
       form('Add source', 'Upload a file so Omnix can use it as context.', field('File', 'file', { type: 'file', required: true }), 'Upload', async values => {
@@ -1670,6 +1685,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'tab':
           if (state.path === '/chat') state.sourceTab = value;
           else state.tab = value;
+          if (state.path === '/github') state.filter = '';
           if (state.path === '/notifications') inboxData();
           if (!phone && state.path === '/conversations') {
             state.channels = data.array(pageData).filter(item => value !== 'Unread' || item.unread_count > 0 || (item.last_message_at && !item.last_read_at));
@@ -1750,7 +1766,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         }
         case 'github-disconnect': {
           const workspace = state.workspace.id;
-          form('Disconnect GitHub?', 'Remove the connection from this workspace. Imported issues will remain visible.', '', 'Disconnect', async () => {
+          form('Disconnect GitHub?', 'Hide the repository, pull requests and issues from this workspace and its subspaces.', '', 'Disconnect', async () => {
             if (workspace !== state.workspace?.id) return;
             await request(data.integration(workspace,'connection'),{method:'DELETE'});
             await loadPage(true);
@@ -1852,21 +1868,33 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'invitation': await acceptInvite(value); break;
         case 'download': await download(value); break;
         case 'external': { const url = v.safeURL(value); if (url) window.open(url, '_blank', 'noopener'); break; }
-        case 'github-open': window.open('https://github.com/issues', '_blank', 'noopener'); break;
+        case 'github-open': {
+          const repo = state.github?.repository_full_name;
+          if (repo) window.open('https://github.com/' + repo + (state.tab === 'Issues' ? '/issues' : '/pulls'), '_blank', 'noopener');
+          break;
+        }
         case 'github-connect': await connectProvider('github'); break;
         case 'github-sync': {
           const workspace = state.workspace.id;
-          const repositories = await request(data.integration(workspace, 'repositories'));
+          const sync = async repository => {
+            if (workspace !== state.workspace?.id) return;
+            const result = await request(data.integration(workspace, 'sync') + '&state=all&repository=' + encodeURIComponent(repository), { method: 'POST' });
+            if (workspace !== state.workspace?.id) return;
+            showMessage('Synced ' + result.pull_requests + ' pull requests and ' + result.synced + ' issues.');
+            if (state.path === '/github') await loadPage(true);
+            else if (state.path === '/integrations') navigate('/github');
+          };
+          if (state.github?.repository_full_name) {
+            await sync(state.github.repository_full_name);
+            break;
+          }
+          const repositories = await transport.get(data.integration(workspace, 'repositories'), {workspace});
           if (state.workspace?.id !== workspace || state.path !== '/integrations') break;
           const options = data.array(repositories).map(repo => [repo.full_name + (repo.private ? ' (private)' : ''), repo.full_name]);
           if (!options.length) { showMessage('No repositories are available to sync.'); break; }
-          form('Sync repository', 'Issue titles and descriptions will be visible to every workspace member, including issues from private repositories.', field('Repository', 'repository', { options, required: true }), 'Sync', async values => {
-            if (workspace !== state.workspace?.id) return;
-            const result = await request(data.integration(workspace, 'sync') + '&state=all&repository=' + encodeURIComponent(values.get('repository')), { method: 'POST' });
-            if (workspace !== state.workspace?.id) return;
-            showMessage('Synced ' + result.synced + ' issues.');
-            navigate('/github');
-          });
+          form('Choose repository', 'Super workspace members can see pull request titles, authors and issue descriptions, even for private repositories. Disconnect GitHub to change repositories.',
+            field('Repository', 'repository', { options: [['Choose a repository', ''], ...options], required: true }),
+            'Connect repository', values => sync(values.get('repository')));
           break;
         }
         case 'slack-connect': await connectProvider('slack'); break;
