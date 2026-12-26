@@ -1,6 +1,7 @@
 ---
 name: Bug report
 about: Report something that does not work as expected
+labels: "bug"
 ---
 
 <!-- For vulnerabilities, follow SECURITY.md and report privately. -->

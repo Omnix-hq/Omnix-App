@@ -2,6 +2,16 @@
 
 Help is welcome with documentation, accessibility, testing on different devices, and fixes to the workspace and Omux clients. The [Code of Conduct](CODE_OF_CONDUCT.md) applies to participation in the project. Use the [security policy](SECURITY.md) to report vulnerabilities privately.
 
+## Label a contribution
+
+When opening a PR, check exactly one box under **Change type** in the [PR template](.github/pull_request_template.md). Choose the main purpose of the change. For example, use `bug` for a fix that includes a regression test and `type: testing` for a test-only change. If you omitted the checklist, copy it back into the PR description and edit the selection. No new commit is needed.
+
+The **Issue and PR labels** workflow applies your choice, even for forks. Editing the checklist replaces the previous change type. It also suggests areas and platforms from changed paths. Maintainers manage release overrides, priority and difficulty separately.
+
+Bug reports and feature requests receive their template labels. Unclassified issues receive `needs-triage`. Title hints can add relevant area and platform labels. Maintainers can rerun **Actions → Issue and PR labels → Run workflow** on `main` to create missing labels without overwriting existing colors or descriptions.
+
+For merge enforcement, require the **PR change type** commit status from GitHub Actions in the main branch ruleset after the first PR run. The workflow reads PR metadata and never runs contributor code with its write token.
+
 ## Find work or report a problem
 
 - Browse [open issues](https://github.com/Omnix-hq/Omnix-App/issues). If an issue is already open, add any missing device details or reproduction steps there.
