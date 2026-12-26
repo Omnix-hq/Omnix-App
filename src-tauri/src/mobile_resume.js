@@ -32,10 +32,10 @@ function mobileResume(storage) {
 
   function saveDraft(user, workspace, route, text) {
     const draftScope = workspace + '.drafts';
-    const drafts = Object.entries(read(user, draftScope)).filter(([name]) => name !== route).slice(-15);
+    const drafts = Object.entries(read(user, draftScope)).filter(([name]) => name !== route);
     if (text) drafts.push([route, text]);
     try {
-      storage.setItem(key(user, draftScope), JSON.stringify(Object.fromEntries(drafts)));
+      storage.setItem(key(user, draftScope), JSON.stringify(Object.fromEntries(drafts.slice(-16))));
     } catch { /* The current draft stays available in memory. */ }
   }
 

@@ -80,3 +80,20 @@ test('a page dated tomorrow is dropped without touching another account', () => 
   assert.deepEqual(Object.keys(resume.read('sam', 'engineering').pages), ['/inbox']);
   assert.equal(resume.draft('sam', 'engineering', '/chat'), 'Sam’s draft');
 });
+
+test('clearing drafts at capacity preserves unrelated drafts and their order', () => {
+  const resume = mobileResume(memoryStorage());
+  const routes = Array.from({ length: 16 }, (_, i) => '/' + i);
+  const saved = () => Object.keys(resume.read('alex', 'engineering.drafts'));
+  for (const route of routes) resume.saveDraft('alex', 'engineering', route, 'Draft ' + route);
+  resume.saveDraft('sam', 'engineering', '/4', 'Keep this');
+
+  resume.saveDraft('alex', 'engineering', '/missing', '');
+  assert.deepEqual(saved(), routes);
+  resume.saveDraft('alex', 'engineering', '/16', 'New draft');
+  assert.deepEqual(saved(), [...routes.slice(1), '/16']);
+
+  resume.saveDraft('alex', 'engineering', '/4', '');
+  assert.deepEqual(saved(), [...routes.slice(1).filter(route => route !== '/4'), '/16']);
+  assert.equal(resume.draft('sam', 'engineering', '/4'), 'Keep this');
+});
