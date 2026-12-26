@@ -47,8 +47,17 @@ async function check(browser, width, theme) {
   const expand = option('Subspaces in Studio');
   const design = option('Switch to Design');
   try {
+    const started = performance.now();
     await page.goto('https://www.omni-x.co.in/dashboard');
     await page.getByText('Studio task', {exact: true}).waitFor();
+    if (process.env.OMNIX_PREVIEWS) {
+      await require('../.github/scripts/renderer-budget.cjs')(page, 'Desktop ' + width, started, async () => {
+        await trigger.click();
+        await search.waitFor();
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state: 'hidden'});
+      });
+    }
     await page.locator('#draft').fill('Keep this draft');
     await trigger.click();
     await search.waitFor();

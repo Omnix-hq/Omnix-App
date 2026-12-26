@@ -113,10 +113,18 @@ async function check(browser, width, theme) {
   const draft = page.locator('#draft');
   const checkSize = async()=>assert.ok(await page.locator('.phone').evaluate(node=>node.scrollWidth <= node.clientWidth && node.scrollHeight<=node.clientHeight));
   try {
+    const started = performance.now();
     await page.goto(origin+'/dashboard');
     await draft.waitFor();
     assert.deepEqual(await page.evaluate(()=>window.calls.sort()),['/profile','/workspaces']);
     await checkSize();
+    if (process.env.OMNIX_PREVIEWS && width === 390) {
+      await require('../.github/scripts/renderer-budget.cjs')(page, 'Mobile ' + theme, started, async () => {
+        await tap('Open menu');
+        await tap('Close');
+        await draft.waitFor();
+      });
+    }
     await shot('home');
     if (width === 390 && theme === 'light') {
       // A remembered workspace can render before the hierarchy response.
