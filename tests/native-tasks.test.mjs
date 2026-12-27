@@ -45,7 +45,7 @@ async function renderTasks(tasks) {
     doc: {},
     element: makeElement,
     button: (label, click) => Object.assign(makeElement('button', '', label), { click }),
-    link: (label) => makeElement('a', '', label),
+    link: (label, href) => Object.assign(makeElement('a', '', label), { href }),
     api: {
       context: () => ({ user: 'u1', workspace: 'w1' }),
       sameScope: () => true,
@@ -111,4 +111,36 @@ test('an empty workspace shows a single message in both List and Board', async (
   assert.deepEqual(messages(), ['No tasks in this workspace yet.']);
   descendants(view).find(node => node.textContent === 'Board').click();
   assert.deepEqual(messages(), ['No tasks in this workspace yet.']);
+});
+
+test('Board groups unknown phases in Other and keeps the original task links', async () => {
+  const tasks = [
+    { id: 'a', title: 'Draft', status: 'active' },
+    { id: 'b/2', title: 'Check notes', status: 'waiting' },
+    { id: 'c', title: 'Follow up', status: 'paused' },
+  ];
+  const view = await renderTasks(tasks);
+  const links = node => descendants(node).filter(child => child.tag === 'a').map(link => link.href);
+  const expected = ['/tasks?id=a', '/tasks?id=b%2F2', '/tasks?id=c'];
+  assert.deepEqual(links(view.results), expected);
+
+  descendants(view).find(node => node.textContent === 'Board').click();
+  const lanes = () => descendants(view.results).filter(node => node.className === 'on-task-lane');
+  const populated = lanes().filter(lane => links(lane).length);
+  assert.deepEqual(populated.map(lane => [lane.children[0].textContent, links(lane)]), [
+    ['Active · 1', ['/tasks?id=a']],
+    ['Other · 2', ['/tasks?id=b%2F2', '/tasks?id=c']],
+  ]);
+
+  const status = descendants(view).find(node => node['aria-label'] === 'Status');
+  status.value = 'active';
+  status.onchange();
+  assert.deepEqual(lanes().map(lane => lane.children[0].textContent), ['Active · 1']);
+  assert.deepEqual(links(view.results), ['/tasks?id=a']);
+
+  status.value = '';
+  status.onchange();
+  descendants(view).find(node => node.textContent === 'List').click();
+  assert.deepEqual(links(view.results), expected);
+  assert.deepEqual(tasks.map(task => task.status), ['active', 'waiting', 'paused']);
 });
