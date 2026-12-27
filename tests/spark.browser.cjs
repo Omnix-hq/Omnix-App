@@ -7,6 +7,7 @@ const path = require('node:path');
 function mockPanel() {
   let tasks = [];
   const now = Math.floor(Date.now() / 1000);
+  const steps = (status, at, sizes) => sizes.map(bytes => ({ outcome: { status, at, bytes } }));
   window.calls = [];
   window.__TAURI_INTERNALS__ = {
     async invoke(command, { request } = {}) {
@@ -18,9 +19,8 @@ function mockPanel() {
         tasks = [{
           ...request, version: 1, status: 'scheduled', expires_at: now + 86400, due_at: now + 30,
           sources: request.urls.map(url => ({ url })), activity: [],
-          runs: [{ id: 'first', status: 'completed', started_at: now, steps: [
-            { outcome: { status: 'baseline', at: now, bytes: 120 } },
-          ] }],
+          runs: [{ id: 'first', status: 'completed', started_at: now,
+            steps: steps('baseline', now, [120, 2, 1, 1024]) }],
         }];
       } else {
         const task = tasks[0];
@@ -31,9 +31,8 @@ function mockPanel() {
         if (request.action === 'resume') task.status = 'scheduled';
         if (request.action === 'run_now') {
           task.status = 'completed';
-          task.runs.push({ id: 'second', status: 'completed', started_at: now + 10, steps: [
-            { outcome: { status: 'changed', at: now + 10, bytes: 120 } },
-          ] });
+          task.runs.push({ id: 'second', status: 'completed', started_at: now + 10,
+            steps: steps('changed', now + 10, [120, 1, 2, 0]) });
         }
         if (request.action === 'delete') tasks = [];
       }
@@ -43,7 +42,7 @@ function mockPanel() {
 }
 
 async function check(browser, width, colorScheme) {
-  const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme });
+  const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme, locale: 'en-US' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(4000);
@@ -56,6 +55,9 @@ async function check(browser, width, colorScheme) {
   assert.equal(await page.locator('#schedule').inputValue(), 'quick');
   assert.equal(await page.locator('#sources').inputValue(), 'https://example.org/');
   await fits();
+  await page.locator('#sources').fill([
+    'https://example.org/', 'https://example.org/shrink', 'https://example.org/grow', 'https://example.org/empty',
+  ].join('\n'));
   await click('Create task');
   await click('Pause');
   await click('Resume');
@@ -67,8 +69,15 @@ async function check(browser, width, colorScheme) {
   await click('Run now');
   await page.getByText('Quick test complete.', { exact: false }).waitFor();
   await page.getByText('same size, different content', { exact: false }).waitFor();
+  const latest = page.locator('.evidence').first().locator('small');
+  assert.match(await latest.nth(1).textContent(), / · 1 byte · −1 byte since /);
+  assert.match(await latest.nth(2).textContent(), / · 2 bytes · \+1 byte since /);
+  assert.match(await latest.nth(3).textContent(), / · 0 bytes · −1,024 bytes since /);
   await page.locator('summary').first().click();
-  await page.getByText('Baseline saved', { exact: true }).waitFor();
+  const baseline = page.locator('details[data-run="first"]');
+  await baseline.getByText('Baseline saved', { exact: true }).first().waitFor();
+  assert.match(await baseline.locator('small').nth(2).textContent(), / · 1 byte$/);
+  assert.match(await baseline.locator('small').last().textContent(), / · 1,024 bytes$/);
   await fits();
   await click('Delete task');
   await page.locator('#dialog-submit').click();
