@@ -1,6 +1,6 @@
 # Spark desktop pilot
 
-In a source build of Omnix, sign in and choose **Spark** in the desktop sidebar. Create a task with a goal, one to five public HTTPS sources, a frequency and an expiry. Spark runs the first check immediately. Later checks report whether each source's response body changed and link back to the source. A dynamic page can change between checks even when its visible content looks the same.
+In a source build of Omnix, sign in and choose **Spark** in the desktop sidebar. Create a task with a goal, one to five public HTTPS sources, a frequency and an expiry. The number below **Sources** excludes blank lines. A warning appears if you enter more than five URLs. Spark runs the first check immediately. Later checks report whether each source's response body changed and link back to the source. A dynamic page can change between checks even when its visible content looks the same.
 
 ## Quick local test
 

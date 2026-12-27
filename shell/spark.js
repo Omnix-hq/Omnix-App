@@ -585,6 +585,17 @@ retryRefresh.addEventListener('click', async () => {
   retryRefresh.textContent = 'Retry refresh';
 });
 
+function sourceUrls(text) {
+  return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
+function syncSourceCount() {
+  const output = byId('source-count');
+  const count = sourceUrls(byId('sources').value).length;
+  const message = count + ' of 5' + (count > 5 ? ' (over limit)' : '');
+  if (output.value !== message) output.value = message;
+}
+
 function syncDuration() {
   const duration = byId('duration');
   const mode = byId('schedule').value;
@@ -608,8 +619,10 @@ byId('use-example').addEventListener('click', () => {
 });
 
 syncDuration();
+syncSourceCount();
 byId('schedule').addEventListener('change', syncDuration);
 createForm.addEventListener('input', () => {
+  syncSourceCount();
   creating = true;
   createId = undefined;
   markBusy();
@@ -622,7 +635,7 @@ createForm.addEventListener('submit', event => {
   const id = createId;
   creating = true;
   mutate({
-    kind: 'create', id, goal: data.get('goal'), urls: data.get('sources').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+    kind: 'create', id, goal: data.get('goal'), urls: sourceUrls(data.get('sources')),
     daily: data.get('schedule') === 'daily', quick: data.get('schedule') === 'quick', days: Number(data.get('duration')),
   }, {
     onSaved: () => {
