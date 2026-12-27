@@ -1634,6 +1634,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
             state.route = target;
             state.path = '/chat';
             state.thread = { id: startingConversation, title: message.slice(0, 80) };
+            // A follow-up can be typed before init, and a stopped stream may never send done.
+            saveDraft('', route, user, workspace.id);
+            saveDraft(state.draft);
           }
           if (event.type === 'done') {
             terminal = true;
@@ -1649,7 +1652,6 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       });
       if (!terminal) throw new Error('The response ended early.');
       if (stillHere()) {
-        if (state.route !== route) saveDraft('', route, user, workspace.id);
         saveDraft(state.draft);
         lastPrompt = null;
         clearWorkspaceReads();

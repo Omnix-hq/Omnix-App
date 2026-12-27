@@ -67,6 +67,8 @@ function transport() {
         {id:'past', workspace_id:'work', title:'Design review notes'},
         {id:'hidden', workspace_id:'other', title:'Other workspace'},
       ];
+      if (url === '/conversations/new') return {id:'new', title:'New question'};
+      if (url === '/conversations/new/messages') return [{role:'user',content:'New question'}];
       if (url === '/conversations/past') return {id:'past',title:'Design review notes'};
       if (url === '/conversations/past/messages') return [{role:'user',content:'Where did we land?'},{role:'assistant',content:'The team picked the second design.'}];
       return [];
@@ -90,8 +92,12 @@ function transport() {
       return new Response(new ReadableStream({
         start(controller) {
           const send = event => controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify(event)+'\n'));
-          send({type:'init',conversation_id:'new'});
-          send({type:'token',text:'Here is'});
+          options.signal.addEventListener('abort', () => controller.error(options.signal.reason), {once:true});
+          window.beginStream = () => {
+            send({type:'init',conversation_id:'new'});
+            send({type:'token',text:'Here is'});
+          };
+          if (!window.deferInit) window.beginStream();
           window.nextToken = () => send({type:'token',text:' your update'});
           window.finishStream = () => { send({type:'done',content:'Here is your update.'}); controller.close(); };
         }
@@ -100,14 +106,57 @@ function transport() {
   };
 }
 
+function workspaceHtml(theme) {
+  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body><script>' + assets +
+    '\nlocalStorage.setItem("omnix.desktop.theme","'+theme+'");installOmnixDesktop(' + JSON.stringify(css) + ', icons, mobileViews, desktopSettingsView, desktopData,' + transport.toString() +
+    ', () => {}, "", "android", "/.well-known/omnix-control", mobileResume, "0.1.7")</script></body>';
+}
+
+async function checkInterruptedDraft(browser, action) {
+  const page = await browser.newPage({viewport:{width:390,height:820},isMobile:true,hasTouch:true});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error=>errors.push(error.message));
+  const draft = page.locator('#draft');
+  const button = name => page.getByRole('button',{name,exact:true});
+  const chat = origin + '/chat';
+  const thread = chat + '?conversation=new';
+  try {
+    await page.clock.install();
+    const html = workspaceHtml('light');
+    await page.route('**/*', route => [chat,thread].includes(route.request().url())
+      ? route.fulfill({contentType:'text/html',body:html}) : route.abort());
+    await page.goto(chat);
+    await page.evaluate(() => { window.deferInit = true; });
+    await draft.fill('New question');
+    await button('Send').click();
+    await button('Stop').waitFor();
+    await draft.fill('Follow-up before init');
+    await page.evaluate(() => window.beginStream());
+    await page.waitForURL(thread);
+    await page.getByText('Here is',{exact:true}).waitFor();
+    if (action === 'stop') await button('Stop').click();
+    else await page.clock.fastForward(45_001);
+    await button('Send').waitFor();
+    assert.equal(await button('Retry').count(), action === 'stop' ? 0 : 1);
+
+    // Recreate the renderer so only the real mobile resume store can restore the draft.
+    await page.reload();
+    await page.locator('.bubble').filter({hasText:'New question'}).waitFor();
+    assert.equal(await draft.inputValue(), 'Follow-up before init');
+    await page.goto(chat);
+    assert.equal(await draft.inputValue(), '');
+    assert.deepEqual(errors,[]);
+    console.log('Mobile draft after', action, 'passed');
+  } finally { await page.close(); }
+}
+
 async function check(browser, width, theme) {
   const page = await browser.newPage({viewport:{width,height:width===320?568:820},isMobile:true,hasTouch:true});
   page.setDefaultTimeout(4000);
   const errors = [];
   page.on('pageerror', error=>errors.push(error.message));
-  const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body><script>' + assets +
-    '\nlocalStorage.setItem("omnix.desktop.theme","'+theme+'");installOmnixDesktop(' + JSON.stringify(css) + ', icons, mobileViews, desktopSettingsView, desktopData,' + transport.toString() +
-    ', () => {}, "", "android", "/.well-known/omnix-control", mobileResume, "0.1.7")</script></body>';
+  const html = workspaceHtml(theme);
   await page.route('**/*', route=>route.request().url() === origin+'/dashboard' ? route.fulfill({contentType:'text/html',body:html}) : route.abort());
   const shot = name => process.env.OMNIX_PREVIEWS ? page.screenshot({path:path.join(process.env.OMNIX_PREVIEWS, name+'-'+width+'-'+theme+'.png')}) : Promise.resolve();
   const tap = name=>page.getByRole('button',{name,exact:true}).click();
@@ -373,6 +422,8 @@ async function checkLogin(browser) {
   try {
     await checkSearchPreviews(browser);
     await checkLogin(browser);
+    await checkInterruptedDraft(browser, 'stop');
+    await checkInterruptedDraft(browser, 'timeout');
     for(const width of [390,320,430]) for(const theme of ['light','dark']) await check(browser,width,theme);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
