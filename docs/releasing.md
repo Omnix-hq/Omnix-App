@@ -2,7 +2,28 @@
 
 Start from reviewed `main` after contributor checks pass. Verify the highest published version and Android version code before choosing the next version. Keep release artifacts, test accounts and signing material outside Git.
 
-## Build the candidate
+## Automatic releases
+
+A push to `main` can publish only when GitHub identifies a merged PR with that exact commit as its merge result. Direct pushes, documentation-only PRs (files under `docs/` or Markdown and reStructuredText files), and commits already included in a stable version tag are skipped. Protect `main` with required reviews and restrict changes to the release workflows and scripts.
+
+Apply labels before merging. The first matching rule wins.
+
+| Label | Action |
+| --- | --- |
+| `skip-release` | Skip publication |
+| `breaking-change` | Increment major |
+| `feature` or `enhancement` | Increment minor |
+| `fix`, `bug`, or any other change | Increment patch |
+
+The workflow starts from the highest stable version in the package manifest or Git tags. The queue serializes consecutive main runs. Each build uses the tested commit and changes versions only on the runners. GitHub generates notes and tags that commit when the complete verified bundle is uploaded. Only the final publication job uses repository contents write access to create a release. No personal access token is needed.
+
+If a run fails, inspect the failed step and any incomplete draft before retrying. Rerun the full check workflow after fixing missing configuration. An existing tag blocks another release at that version. Do not move published tags or replace existing installers.
+
+[Contributor checks](../.github/workflows/checks.yml) calls the [release workflow](../.github/workflows/release.yml) after desktop, Android, Apple, pairing, script and distribution checks pass. The runner stamps matching npm, Rust, Tauri, Android and Apple versions. The Android version code starts from the checked-in build number plus the contributor workflow run number. Keep that baseline and the workflow run counter increasing.
+
+The `release-signing` environment below must contain the production Android credentials and Firebase registration. Existing environment approval rules still apply. The APK must match the pinned certificate, package, architecture, version and build code. A missing credential stops the release. Automatic Mac builds use ad hoc signing without notarization and Windows installers are unsigned. Release notes warn about Gatekeeper and SmartScreen.
+
+## Build a manual candidate
 
 1. Update `package.json`, both root versions in `package-lock.json`, the Omnix package in `src-tauri/Cargo.toml` and `Cargo.lock`, and `src-tauri/tauri.conf.json`. Update the Android Gradle version defaults and both iOS versions in `project.yml` and `Info.plist`. The Android version code and iOS build number are increasing integers. Run `python3 scripts/prepare_release.py --tag v0.1.7` with your candidate tag.
 2. Configure the GitHub **release-signing** environment with required maintainer reviewers and a deployment branch restriction for the default branch. Store release credentials in that environment. Keep contributor checks on their existing read-only token.
@@ -25,7 +46,7 @@ Start from reviewed `main` after contributor checks pass. Verify the highest pub
 
 ## Maintainer approval and publication
 
-In GitHub Releases, choose **Draft a new release** and set the tag and exact reviewed commit from the candidate workflow. Attach the verified release review files, and accurate platform and signing notes. Save it as a draft. A maintainer reviews the draft and the platform, signing and integration evidence before clicking **Publish release**. Choose **Set as the latest release** for the stable compatibility build. The release workflow builds and attaches artifacts to its run. It has read-only repository permissions.
+In GitHub Releases, choose **Draft a new release** and set the tag and exact reviewed commit from the candidate workflow. Attach the verified release review files, and accurate platform and signing notes. Save it as a draft. A maintainer reviews the draft and the platform, signing and integration evidence before clicking **Publish release**. Choose **Set as the latest release** for the stable compatibility build. Manual runs attach artifacts for review and skip the publication job.
 
 After publication, verify `/releases/latest`, all canonical asset names and digests, and the numeric repository release API. Test update discovery from the preceding app version while the old repository owner is still active. Use the [organization migration runbook](organization-migration.md) before transferring ownership.
 
