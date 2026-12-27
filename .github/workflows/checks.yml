@@ -17,7 +17,8 @@ permissions:
 
 concurrency:
   group: contributor-checks-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve consecutive main merges, including while signing is awaiting approval.
+  queue: max
 
 jobs:
   application:
@@ -88,12 +89,16 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: python3 -B -m unittest discover -s .github/scripts -v
       - run: python3 -B -m unittest discover -s scripts -p test_check_android_prerequisites.py -v
+      - run: python3 -B -m unittest discover -s scripts -p test_release_plan.py
       - run: python3 scripts/prepare_release.py
       - run: npm audit --audit-level=moderate
       - name: Scan Rust dependency advisories
         run: bash scripts/audit_rust_dependencies.sh
       - name: Lint workflows
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+        run: |
+          # actionlint 1.7.12 predates GitHub's queue option. Check its value here until updated.
+          grep -Fxq '  queue: max' .github/workflows/checks.yml
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore '^unexpected key "queue" for "concurrency" section\.'
 
   android:
     name: Android debug build
@@ -223,3 +228,11 @@ jobs:
           grep -q 'verify_release_apk.sh' .github/workflows/release.yml
           if grep -q 'candidate/omnix-android-debug.apk' .github/workflows/release.yml; then exit 1; fi
           if git ls-files | grep -Ei '\.(jks|keystore|pfx|p12|p8|key)$'; then exit 1; fi
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Omnix-hq/Omnix-App'
+    needs: [application, client-scripts, android, apple, pairing-compatibility, android-release-policy]
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/release.yml
