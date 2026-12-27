@@ -4,13 +4,17 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = name => readFileSync(new URL('../src-tauri/src/' + name + '.js', import.meta.url), 'utf8');
-const settings = vm.runInNewContext('(' + source('desktop_settings_view') + ')')({});
-const nativeSettings = vm.runInNewContext('(' + source('native_settings') + ')', {
-  AbortController, URLSearchParams, location: { search: '' },
-  matchMedia: () => ({ matches: false, addEventListener() {} }),
-});
+function settingsViews(intl = Intl) {
+  const settings = vm.runInNewContext('(' + source('desktop_settings_view') + ')', { Intl: intl })({});
+  const nativeSettings = vm.runInNewContext('(' + source('native_settings') + ')', {
+    Intl: intl, AbortController, URLSearchParams, location: { search: '' },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  });
+  return { settings, nativeSettings };
+}
+const views = settingsViews();
 
-async function nativeAvatar(name, photo) {
+async function nativeAvatar(name, photo, { nativeSettings } = views) {
   const elements = new Map();
   function element(tag, classes = '') {
     const node = {
@@ -37,7 +41,7 @@ async function nativeAvatar(name, photo) {
   return elements.get('.on-profile-avatar');
 }
 
-const panel = (name, photo) => settings.panel({ section: 'Personal info', data: { name, photo } });
+const panel = (name, photo, { settings } = views) => settings.panel({ section: 'Personal info', data: { name, photo } });
 
 for (const [name, expected] of [
   ['👩🏽‍💻 Alex', '👩🏽‍💻A'],
@@ -58,4 +62,16 @@ test('A saved profile image takes precedence over initials', async () => {
   const html = panel('Ada Lovelace', photo);
   assert.ok(html.includes('src="' + photo + '"'));
   assert.ok(!html.includes('profile-picture initials'));
+});
+
+test('Without Intl.Segmenter, initials keep full code points and composed accents', async () => {
+  const legacy = settingsViews({});
+  for (const [name, expected] of [
+    ['🌱 Lee', '🌱L'],
+    ['e\u0301mile Torres', 'ÉT'],
+    ['ada lovelace', 'AL'],
+  ]) {
+    assert.equal((await nativeAvatar(name, undefined, legacy)).textContent, expected);
+    assert.ok(panel(name, undefined, legacy).includes('>' + expected + '</span>'));
+  }
 });
