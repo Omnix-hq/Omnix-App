@@ -144,15 +144,29 @@ test('blocked session storage opens another workspace with default layout', asyn
   const mainA = makeElement('main');
   sync(mainA, '/tasks');
   await flush();
-  descendants(mainA.children[0]).find(node => node.textContent === 'Board').click();
+  const viewA = mainA.children[0];
+  descendants(viewA).find(node => node.textContent === 'Board').click();
+  const statusA = descendants(viewA).find(node => node['aria-label'] === 'Status');
+  statusA.value = 'active';
+  statusA.onchange();
+  const sortA = descendants(viewA).find(node => node['aria-label'] === 'Sort');
+  sortA.value = 'title';
+  sortA.onchange();
 
   blocked = true;
   current = { user: 'u1', workspace: 'wB' };
   const mainB = makeElement('main');
   sync(mainB, '/tasks');
   await flush();
-  const board = descendants(mainB.children[0]).find(node => node.textContent === 'Board');
+  const viewB = mainB.children[0];
+  const board = descendants(viewB).find(node => node.textContent === 'Board');
   assert.equal(board['aria-pressed'], 'false');
+  const listB = descendants(viewB).find(node => node.textContent === 'List');
+  assert.equal(listB['aria-pressed'], 'true');
+  const statusB = descendants(viewB).find(node => node['aria-label'] === 'Status');
+  assert.equal(statusB.value, '');
+  const sortB = descendants(viewB).find(node => node['aria-label'] === 'Sort');
+  assert.equal(sortB.value, 'priority');
 });
 
 function workspaceHarness(storage, state, tasks = [{ id: 't1', title: 'Draft', status: 'active' }]) {
