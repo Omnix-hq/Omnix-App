@@ -91,10 +91,16 @@ async function check(browser, width, colorScheme) {
   console.log('Spark panel passed', width, colorScheme);
 }
 
-(async () => {
-  const browser = await chromium.launch();
-  try {
-    await check(browser, 980, 'light');
-    await check(browser, 440, 'dark');
-  } finally { await browser.close(); }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+async function checkSparkPanel(browser) {
+  await check(browser, 980, 'light');
+  await check(browser, 440, 'dark');
+}
+
+module.exports = checkSparkPanel;
+
+if (require.main === module) {
+  (async () => {
+    const browser = await chromium.launch();
+    try { await checkSparkPanel(browser); } finally { await browser.close(); }
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+}
