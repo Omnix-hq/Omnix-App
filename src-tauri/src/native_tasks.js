@@ -91,7 +91,7 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
     if (order === 'title') displayed.sort((a, b) => a.title.localeCompare(b.title));
     if (order === 'due') displayed.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999'));
     if (order === 'updated') displayed.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
-    if (!displayed.length && layout === 'List') {
+    if (!displayed.length) {
       results.append(element('p', '', records.length ? 'No tasks match this filter.' : 'No tasks in this workspace yet.'));
       return;
     }
