@@ -328,9 +328,13 @@ function runSummary(run) {
   return summary.join(' · ');
 }
 
+function formatBytes(bytes) {
+  return bytes.toLocaleString() + (bytes === 1 ? ' byte' : ' bytes');
+}
+
 function evidenceText(task, run, index, outcome) {
   if (outcome.error) return outcome.error;
-  const size = outcome.bytes.toLocaleString() + ' bytes';
+  const size = formatBytes(outcome.bytes);
   if (outcome.status !== 'changed') return date(outcome.at) + ' · ' + size;
   // Failed reads never replace the saved digest. Compare with the last success.
   for (let i = task.runs.indexOf(run) - 1; i >= 0; i--) {
@@ -338,7 +342,7 @@ function evidenceText(task, run, index, outcome) {
     if (previous?.bytes == null) continue;
     const delta = outcome.bytes - previous.bytes;
     const difference = delta === 0 ? 'same size, different content'
-      : (delta > 0 ? '+' : '−') + Math.abs(delta).toLocaleString() + ' bytes';
+      : (delta > 0 ? '+' : '−') + formatBytes(Math.abs(delta));
     return date(outcome.at) + ' · ' + size + ' · ' + difference + ' since ' + date(previous.at);
   }
   return date(outcome.at) + ' · ' + size;
