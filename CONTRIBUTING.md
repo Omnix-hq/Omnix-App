@@ -56,6 +56,20 @@ To check the pairing link contract with both checkouts on a Mac, run `bash scrip
 
 Use sample data or redact private information in logs, screenshots, and screen recordings. Keep credentials, signing keys, tokens, pairing links, and real workspace data out of GitHub submissions. The [backend guide](docs/backend.md) identifies the operations that use managed services.
 
+### Search caret in Chromium
+
+Pull requests to `main` run a headless check that Search keeps the caret and selection when the sidebar refreshes. The test intercepts browser requests and uses a sample conversation. No Omnix account is needed.
+
+To run the same test locally, activate a Python 3 virtual environment and run these commands from the repository root.
+
+```sh
+python -m pip install playwright==1.62.0
+python -m playwright install --only-shell chromium
+python tests/desktop-search-caret.browser.py
+```
+
+If you already have Chromium, skip the browser installation and set `TEST_CHROMIUM` to the executable path before running the test.
+
 ## Submit a pull request
 
 Open a pull request against `main` with a focused diff. Explain what changed, why it matters, and how you verified it. List the platforms you tested and any you couldn't test. Link the relevant issue and include before-and-after captures for visible changes. Keep follow-up changes in the same pull request so reviewers can see the full discussion.

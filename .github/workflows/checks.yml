@@ -100,6 +100,23 @@ jobs:
           grep -Fxq '  queue: max' .github/workflows/checks.yml
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore '^unexpected key "queue" for "concurrency" section\.'
 
+  search-caret:
+    name: Search caret in Chromium
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check Search selection after a sidebar refresh
+        run: |
+          python3 -m venv "$RUNNER_TEMP/search-caret"
+          source "$RUNNER_TEMP/search-caret/bin/activate"
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps --only-shell chromium
+          python tests/desktop-search-caret.browser.py
+
   android:
     name: Android debug build
     runs-on: ubuntu-24.04
