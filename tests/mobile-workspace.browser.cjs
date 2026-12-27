@@ -3,6 +3,7 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const checkSearchPreviews = require('./search-preview.browser.cjs');
 const source = name => fs.readFileSync(path.join(__dirname, '..', 'src-tauri', 'src', name), 'utf8');
 const svg = fs.readFileSync(path.join(__dirname, '..', 'src-tauri/icons/omnix-web.svg')).toString('base64');
 const css = (source('desktop_ui.css') + '\n' + source('mobile_ui.css')).replace('__OMNIX_WEB_LOGO__', 'url(data:image/svg+xml;base64,' + svg + ')');
@@ -370,6 +371,7 @@ async function checkLogin(browser) {
 (async()=>{
   const browser = await chromium.launch();
   try {
+    await checkSearchPreviews(browser);
     await checkLogin(browser);
     for(const width of [390,320,430]) for(const theme of ['light','dark']) await check(browser,width,theme);
   } finally { await browser.close(); }

@@ -67,11 +67,18 @@ async function check(browser, platform) {
   }
 }
 
-(async () => {
-  const browser = await chromium.launch();
-  try {
-    for (const platform of ['dialog', 'android', 'ios', 'linux']) await check(browser, platform);
-  } finally {
-    await browser.close();
+async function checkSearchPreviews(browser) {
+  for (const platform of ['dialog', 'android', 'ios', 'linux']) {
+    await check(browser, platform);
+    console.log('Search previews passed for ' + platform);
   }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+}
+
+module.exports = checkSearchPreviews;
+
+if (require.main === module) {
+  (async () => {
+    const browser = await chromium.launch();
+    try { await checkSearchPreviews(browser); } finally { await browser.close(); }
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+}
