@@ -23,6 +23,8 @@ function makeElement(tag, className = '', text = '') {
     append(...nodes) { element.children.push(...nodes); },
     replaceChildren(...nodes) { element.children = nodes; },
     setAttribute(name, value) { element[name] = value; },
+    removeAttribute() {},
+    remove() {},
     addEventListener(type, listener) { element['on' + type] = listener; },
     querySelector() {
       element.results ??= makeElement('div');
@@ -103,6 +105,147 @@ test('Board shows one filter message and restores the task when the filter clear
   assert.equal(view.results.children[0].className, 'on-task-board');
   const cards = descendants(view.results).filter(node => node.className === 'on-task-card');
   assert.deepEqual(cards.map(card => card.children[0].textContent), ['Draft']);
+});
+
+test('blocked session storage opens another workspace with default layout', async () => {
+  const store = new Map();
+  let blocked = false;
+  let current = { user: 'u1', workspace: 'wA' };
+  const storage = {
+    getItem(key) {
+      if (blocked) throw new Error('storage blocked');
+      return store.get(key) ?? null;
+    },
+    setItem(key, value) {
+      if (blocked) throw new Error('storage blocked');
+      store.set(key, value);
+    },
+  };
+  const context = vm.createContext({
+    location: { search: '' },
+    sessionStorage: storage,
+    URLSearchParams,
+    AbortController,
+  });
+  const sync = vm.runInContext('(' + source.trim() + ')', context)({
+    doc: {},
+    element: makeElement,
+    button: (label, click) => Object.assign(makeElement('button', '', label), { click }),
+    link: (label) => makeElement('a', '', label),
+    api: {
+      context: () => current,
+      sameScope: () => true,
+      get: async () => [{ id: 't1', title: 'Draft', status: 'active' }],
+    },
+    desktop: false,
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  const mainA = makeElement('main');
+  sync(mainA, '/tasks');
+  await flush();
+  descendants(mainA.children[0]).find(node => node.textContent === 'Board').click();
+
+  blocked = true;
+  current = { user: 'u1', workspace: 'wB' };
+  const mainB = makeElement('main');
+  sync(mainB, '/tasks');
+  await flush();
+  const board = descendants(mainB.children[0]).find(node => node.textContent === 'Board');
+  assert.equal(board['aria-pressed'], 'false');
+});
+
+function workspaceHarness(storage, state, tasks = [{ id: 't1', title: 'Draft', status: 'active' }]) {
+  const calls = [];
+  const context = vm.createContext({
+    location: { search: '' },
+    sessionStorage: storage,
+    URLSearchParams,
+    AbortController,
+  });
+  const sync = vm.runInContext('(' + source.trim() + ')', context)({
+    doc: {},
+    element: makeElement,
+    button: (label, click) => Object.assign(makeElement('button', '', label), { click }),
+    link: (label) => makeElement('a', '', label),
+    api: {
+      context: () => state.current,
+      sameScope: () => true,
+      get: async path => { calls.push(path); return tasks; },
+    },
+    desktop: false,
+  });
+  return { sync, calls };
+}
+
+test('readable storage restores the saved view of the current workspace', async () => {
+  const store = new Map([
+    ['omnix.app.tasks.u1.wA', JSON.stringify({ layout: 'List', order: 'due' })],
+    ['omnix.app.tasks.u1.wB', JSON.stringify({ layout: 'Board', order: 'title' })],
+  ]);
+  const storage = {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  const state = { current: { user: 'u1', workspace: 'wA' } };
+  const { sync } = workspaceHarness(storage, state);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  const mainA = makeElement('main');
+  sync(mainA, '/tasks');
+  await flush();
+  const boardA = descendants(mainA.children[0]).find(node => node.textContent === 'Board');
+  assert.equal(boardA['aria-pressed'], 'false');
+
+  state.current = { user: 'u1', workspace: 'wB' };
+  const mainB = makeElement('main');
+  sync(mainB, '/tasks');
+  await flush();
+  const boardB = descendants(mainB.children[0]).find(node => node.textContent === 'Board');
+  assert.equal(boardB['aria-pressed'], 'true');
+  const sortB = descendants(mainB.children[0]).find(node => node['aria-label'] === 'Sort');
+  assert.equal(sortB.value, 'title');
+});
+
+test('blocked session storage keeps filter, sort and layout working and scopes task requests', async () => {
+  const blockedStorage = {
+    getItem() { throw new Error('storage blocked'); },
+    setItem() { throw new Error('storage blocked'); },
+  };
+  const state = { current: { user: 'u1', workspace: 'wA' } };
+  const tasks = [
+    { id: 't1', title: 'Zeta', status: 'active' },
+    { id: 't2', title: 'Alpha', status: 'active' },
+    { id: 't3', title: 'Beta', status: 'complete' },
+  ];
+  const { sync, calls } = workspaceHarness(blockedStorage, state, tasks);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  sync(makeElement('main'), '/tasks');
+  await flush();
+  state.current = { user: 'u1', workspace: 'wB' };
+  const main = makeElement('main');
+  sync(main, '/tasks');
+  await flush();
+  assert.deepEqual(calls, ['/workspaces/wA/tasks', '/workspaces/wB/tasks']);
+
+  const view = main.children[0];
+  const find = label => descendants(view).find(node => node.textContent === label);
+  const cards = () => descendants(view.results).filter(node => node.className === 'on-task-card')
+    .map(card => card.children[0].textContent);
+
+  find('Board').click();
+  assert.deepEqual(cards(), ['Zeta', 'Alpha', 'Beta']);
+
+  const sort = descendants(view).find(node => node['aria-label'] === 'Sort');
+  sort.value = 'title';
+  sort.onchange();
+  assert.deepEqual(cards(), ['Alpha', 'Zeta', 'Beta']);
+
+  const status = descendants(view).find(node => node['aria-label'] === 'Status');
+  status.value = 'complete';
+  status.onchange();
+  assert.deepEqual(cards(), ['Beta']);
 });
 
 test('an empty workspace shows a single message in both List and Board', async () => {
