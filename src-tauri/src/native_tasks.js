@@ -266,6 +266,9 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
       records = undefined;
       scope = current;
       status = '';
+      order = 'priority';
+      layout = 'List';
+      tab = 'all';
       scrollTop = 0;
       restoreView();
     }
