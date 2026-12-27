@@ -126,11 +126,13 @@ test('Board groups unknown phases in Other and keeps the original task links', a
 
   descendants(view).find(node => node.textContent === 'Board').click();
   const lanes = () => descendants(view.results).filter(node => node.className === 'on-task-lane');
-  const populated = lanes().filter(lane => links(lane).length);
-  assert.deepEqual(populated.map(lane => [lane.children[0].textContent, links(lane)]), [
+  const populated = () => lanes().filter(lane => links(lane).length)
+    .map(lane => [lane.children[0].textContent, links(lane)]);
+  const allStatuses = [
     ['Active · 1', ['/tasks?id=a']],
     ['Other · 2', ['/tasks?id=b%2F2', '/tasks?id=c']],
-  ]);
+  ];
+  assert.deepEqual(populated(), allStatuses);
 
   const status = descendants(view).find(node => node['aria-label'] === 'Status');
   status.value = 'active';
@@ -140,6 +142,7 @@ test('Board groups unknown phases in Other and keeps the original task links', a
 
   status.value = '';
   status.onchange();
+  assert.deepEqual(populated(), allStatuses);
   descendants(view).find(node => node.textContent === 'List').click();
   assert.deepEqual(links(view.results), expected);
   assert.deepEqual(tasks.map(task => task.status), ['active', 'waiting', 'paused']);
