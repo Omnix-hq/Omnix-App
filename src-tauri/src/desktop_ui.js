@@ -1040,6 +1040,27 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const from = Date.now() - days * 86400000;
     const visible = searchItems.filter(item => (!type || item.label === type) && (!state.filter || item.label === state.filter) && (!days || Date.parse(item.updated_at || item.created_at) >= from));
     target.innerHTML = v.searchResults(state, visible, searchPending, searchError);
+    const query = state.query.trim();
+    if (!query || searchPending || searchError) return;
+    const pattern = new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu');
+    target.querySelectorAll('button.record-row > .grow').forEach((body, index) => {
+      const item = visible[index];
+      const text = item.preview || item.context;
+      if (!text) return;
+      const parts = String(text).split(pattern);
+      if (parts.length === 1) return;
+      // Phone rows already use the subtitle for the result type.
+      const preview = phone ? doc.createElement('small') : body.querySelector('small');
+      preview.replaceChildren();
+      parts.forEach((part, i) => {
+        if (i % 2) {
+          const mark = doc.createElement('mark');
+          mark.textContent = part;
+          preview.append(mark);
+        } else preview.append(part);
+      });
+      if (phone) body.append(preview);
+    });
   }
 
   function resetSearch() {

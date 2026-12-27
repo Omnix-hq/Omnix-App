@@ -136,6 +136,8 @@ function nativeSearch({ doc, element, button, link, api, workspaceName, desktop 
     for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.type === kind.value));
     if (desktop) clear.hidden = !kind.value && !period.value;
     results.replaceChildren();
+    const query = input.value.trim();
+    const pattern = query && new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu');
     for (const item of filtered) {
       let destination;
       try { destination = new URL(item.url, location.origin); } catch { continue; }
@@ -143,7 +145,13 @@ function nativeSearch({ doc, element, button, link, api, workspaceName, desktop 
       const row = element('li');
       const target = link(item.title, destination.pathname + destination.search + destination.hash);
       target.prepend(element('small', '', groups[item.type] || 'Workspace result'));
-      if (item.preview || item.context) target.append(element('span', '', item.preview || item.context));
+      const text = item.preview || item.context;
+      if (text) {
+        const preview = element('span');
+        const parts = pattern ? String(text).split(pattern) : [text];
+        parts.forEach((part, index) => preview.append(index % 2 ? element('mark', '', part) : part));
+        target.append(preview);
+      }
       target.addEventListener('click', event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         close(true);
