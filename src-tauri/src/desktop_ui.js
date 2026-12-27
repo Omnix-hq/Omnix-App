@@ -1578,14 +1578,20 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     let startingConversation = state.thread?.id || '';
     const initialPath = state.path;
     const { route, user, workspace } = state;
-    saveDraft(message, route, user, workspace.id);
+    // Before a thread exists, a failed send can restore the prompt to the composer.
+    // Only clear it on retry if the user has left that draft intact.
+    const restored = !state.thread && state.draft === message && state.attachments.length === files.length &&
+      files.every((file, i) => file === state.attachments[i]);
+    if (!prompt || restored) {
+      saveDraft(message);
+      state.draft = '';
+      state.attachments = [];
+    }
     const assistant = { role: 'assistant', content: '', sources: [], created_at: new Date().toISOString() };
     let uploaded = prompt?.uploaded || [];
     activeStream = controller;
     state.streaming = true;
     state.chatError = '';
-    state.draft = '';
-    state.attachments = [];
     lastPrompt = { message, files, uploaded };
     const stillHere = () => activeStream === controller && sendScope === scopeKey() && (state.path === initialPath || state.path === '/chat');
     if (!prompt || !state.messages.length) state.messages.push({ role: 'user', content: message, created_at: new Date().toISOString() });
@@ -1642,20 +1648,24 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         if (!frame) frame = requestAnimationFrame(paintResponse);
       });
       if (!terminal) throw new Error('The response ended early.');
-      saveDraft('', route, user, workspace.id);
       if (stillHere()) {
+        if (state.route !== route) saveDraft('', route, user, workspace.id);
+        saveDraft(state.draft);
+        lastPrompt = null;
         clearWorkspaceReads();
         if (resume && state.thread) resume.savePage(user, workspace.id, state.route, {
           scope: sendScope, updated: Date.now(), data: null, view: { thread: state.thread, messages: state.messages },
         });
       }
-      lastPrompt = null;
     } catch (error) {
       if (stillHere()) {
-        if (!controller.signal.aborted || controller.signal.reason instanceof Error) state.chatError = 'Your message is saved. Try again when you’re back online.';
-        if (!state.thread) {
+        if (controller.signal.reason?.name === 'AbortError') {
+          lastPrompt = null;
+          showMessage('Response stopped.');
+        } else state.chatError = 'Your message is saved. Try again when you’re back online.';
+        if (!state.thread && !state.draft && !state.attachments.length) {
           state.draft = message;
-          state.attachments = files;
+          state.attachments = [...files];
         }
         if (!assistant.content) state.messages = state.messages.filter(item => item !== assistant);
       }
