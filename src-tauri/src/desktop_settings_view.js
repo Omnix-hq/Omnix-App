@@ -12,7 +12,14 @@ function desktopSettingsView(icons) {
  const external=(label,target)=>`<a class="settings-link" href="${links[target]}" target="_blank" rel="noopener noreferrer">${escape(label)}${graphic('ExternalLink')}</a>`;
  const read=(title,help,value,action='')=>`<div class="setting-row"><div class="setting-copy"><h3>${escape(title)}</h3>${help?`<small>${escape(help)}</small>`:''}</div><div class="setting-value">${value}${action}</div></div>`;
  const title=(name,description)=>`<header class="setting-title"><h2>${escape(name)}</h2><p>${escape(description)}</p></header>`;
- const initials=name=>name.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
+ function initials(name){
+  const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
+  return name.trim().split(/\s+/, 2).map(word => {
+   if (!graphemes) return Array.from(word.normalize('NFC'))[0];
+   const [first] = graphemes.segment(word);
+   return first?.segment;
+  }).join('').toUpperCase();
+ }
  const themes=['System','Light','Dark'];
  function profile(data){
   const avatar=data.photo?`<img class="profile-picture" alt="" src="${escape(data.photo)}">`:`<span class="profile-picture initials" aria-hidden="true">${escape(initials(data.name))}</span>`;
