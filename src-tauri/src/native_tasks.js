@@ -97,15 +97,23 @@ function nativeTasks({ doc, element, button, link, api, desktop }) {
     }
     if (layout === 'Board') {
       const board = element('div', 'on-task-board');
-      for (const [key, label] of phases) {
-        if (status && status !== key) continue;
+      const byPhase = new Map(phases.map(([key]) => [key, []]));
+      const other = [];
+      for (const task of displayed) {
+        const rows = byPhase.get(task.status) ?? other;
+        rows.push(task);
+      }
+      function appendLane(label, rows) {
         const lane = element('section', 'on-task-lane');
-        const rows = displayed.filter(task => task.status === key);
         lane.append(element('h2', '', label + ' · ' + rows.length));
         if (rows.length) lane.append(...rows.map(record));
         else lane.append(element('p', '', 'No tasks'));
         board.append(lane);
       }
+      for (const [key, label] of phases) {
+        if (!status || status === key) appendLane(label, byPhase.get(key));
+      }
+      if (other.length) appendLane('Other', other);
       results.append(board);
       return;
     }
