@@ -22,7 +22,7 @@ function transport() {
         {id:'msg3',author_user_id:'sam',author_name:'Sam',author_avatar_url:'https://example.invalid/photo',content:'Thanks'},
       ];
       if (url.startsWith('/integrations/github/connection')) return window.unconfigured
-        ? {connected:false,configured:false} : {github_login:'dev',can_sync:!window.inherited,can_disconnect:!window.inherited,
+        ? {connected:false,configured:false} : {workspace_id:'studio',github_login:'dev',can_sync:!window.inherited,can_disconnect:!window.inherited,
             inherited:window.inherited, repository_full_name:window.bound ? 'studio/demo' : null,
             pull_requests:window.bound && url.includes('include_pull_requests=true') ? [{
               number:9,title:'Release',state:'merged',author_login:'dev',html_url:'https://github.com/studio/demo/pull/9',
@@ -31,7 +31,7 @@ function transport() {
         ? {connected:true,team:'Studio',channel:'#tasks',can_disconnect:true}
         : {connected:false,confirmation:'pending',team:'Studio',channel:'#tasks'};
       if (url.startsWith('/integrations/github/repositories')) return [{full_name:'studio/demo',private:true}];
-      if (url.startsWith('/integrations/github/issues')) return [{issue_number:7,state:'open',title:'Launch',repository_full_name:'studio/demo'}];
+      if (url.startsWith('/integrations/github/issues')) return [{id:'launch',workspace_id:'studio',issue_number:7,state:'open',title:'Launch',repository_full_name:'studio/demo'}];
       if (url.endsWith('/channels')) return [{id:'team',name:'Team'}];
       if (url.endsWith('/members')) return [{user_id:'ben',handle:'ben_c',full_name:'Ben Chen',avatar_url:photo},
         {user_id:'sam',handle:'sam',full_name:'Sam Martin'}];
@@ -117,6 +117,10 @@ async function check(browser, platform) {
     await page.locator('select[name="repository"]').selectOption('studio/demo');
     await button('Connect repository').click();
     const pull = page.locator('[data-action="external:https://github.com/studio/demo/pull/9"]');
+    if (!phone) {
+      await page.getByText('#7  Launch',{exact:true}).waitFor();
+      await button('Pull requests').click();
+    }
     await pull.waitFor();
     assert.match(await pull.innerText(), /#9\s+Release/);
     await page.getByText('Merged',{exact:true}).waitFor();
@@ -129,7 +133,8 @@ async function check(browser, platform) {
     await page.waitForFunction(() => window.posts.filter(post=>post.url.includes('/github/sync')).length === 2);
     assert.equal(await page.locator('select[name="repository"]:visible').count(),0);
     await page.evaluate(()=>window.inherited=true);
-    await page.goBack();
+    if (phone) await page.goBack();
+    else await page.locator('[data-action="nav:/integrations"]').first().click();
     await page.locator('[data-action="nav:/github"]').click();
     await pull.waitFor();
     assert.equal(await button('Issues').count(),0);

@@ -101,7 +101,8 @@ function desktopViews(icons) {
     nav.push(['Recent chats', recents.map(chat => [chat.title || 'Untitled conversation', '/chat?conversation=' + encodeURIComponent(chat.id), 'History'])]);
     const rail = nav.filter(([, items]) => items.length).map(([label, items]) => `<nav class="nav${label === 'Recent chats' ? ' recent' : ''}" aria-label="${label || 'Main navigation'}">${label ? `<h3>${label}</h3>` : ''}${items.map(([title, route, symbol]) => {
       if (!route) return `<button type="button" class="plain" data-action="spark-open" aria-label="Spark" title="Spark" ${view.sparkOpening ? 'disabled aria-busy="true"' : ''}>${icon(symbol)}<span>Spark</span></button>`;
-      const active = route.includes('?') ? !view.thread && route === view.route : route === path;
+      const active = route.includes('?') ? !view.thread && route === view.route :
+        route === path || (path === '/github' && route === '/integrations');
       const copy = title === 'Inbox' && unread ? `${title} · ${unread}` : title;
       return `<button type="button" class="plain" data-action="nav:${escape(route)}" aria-label="${escape(title)}" title="${escape(title)}" ${active ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${escape(copy)}</span></button>`;
     }).join('')}</nav>`).join('');
@@ -181,10 +182,53 @@ function desktopViews(icons) {
     return `<div class="chat-layout${inspector ? ' with-drawer' : ''}"><main><div><h2>${escape(view.thread.title || 'Conversation')}</h2><small>${escape(view.workspace.name)}${view.thread.updated_at ? ' · ' + date(view.thread.updated_at) : ''}</small></div><div class="transcript" aria-label="Messages"><div class="message-list">${messages}${sources}${view.streaming && !view.messages.at(-1)?.content ? '<p role="status">Checking workspace sources…</p>' : ''}${view.chatError ? notice('Couldn’t complete the response', view.chatError, 'error') + button('Retry', 'chat-retry', 'RefreshCw') : ''}</div></div>${composer(view, 'follow')}</main>${inspector}</div>`;
   }
 
+  function githubResults(view, model) {
+    const issues = view.tab === 'Issues';
+    if (issues && view.issueError) return state('CircleAlert', 'Couldn’t load issues', view.issueError, button('Try again', 'reload-page'));
+    if (issues && view.loadingIssues) return loadingList('Issues');
+    if (!model.rows.length) {
+      const filtered = view.githubQuery || view.filter;
+      return state('Github', model.empty, filtered ? 'Try another title, number or author.' : model.hint,
+        filtered ? button('Clear filters', 'clear-filter') : '');
+    }
+    const columns = issues ? [...model.columns, 'Workspace'] : model.columns;
+    const rows = model.rows.map(({ item, title, cells }) => {
+      const number = item.issue_number || item.number;
+      const url = `https://github.com/${view.github.repository_full_name}/${issues ? 'issues' : 'pull'}/${number}`;
+      const description = issues && item.body ? `<p>${escape(item.body.slice(0, 240))}</p>` : '';
+      const tags = issues && item.labels?.length ? tools(...item.labels.map(label => badge(label.name))) : '';
+      const links = (item.links || []).filter(link => ['task','decision','initiative'].includes(link.linked_type));
+      const linked = links.map(link => go('Linked ' + link.linked_type, `/${link.linked_type}s?id=${encodeURIComponent(link.linked_id)}`, '', 'plain')).join('');
+      const link = issues && item.id ? button('Link record', 'github-link:' + item.id, '', '', false, `aria-label="Link record to issue #${escape(number)}"`) : '';
+      return `<tr>
+        <td>${button(title, 'external:' + url, '', 'plain')}${tags}${description}</td>
+        <td>${badge(cells[0])}</td><td>${escape(cells[1])}</td><td>${escape(cells[2])}</td>
+        ${issues ? '<td>' + tools(linked, link) + '</td>' : ''}
+      </tr>`;
+    }).join('');
+    const pager = model.pages > 1 ? tools(
+      button('Previous','github-page:' + (model.page - 1),'','',false,model.page === 1 ? 'disabled' : ''),
+      button('Next','github-page:' + (model.page + 1),'','',false,model.page === model.pages ? 'disabled' : '')) : '';
+    return `<div class="table-wrap"><table><thead><tr>${columns.map(column => `<th scope="col">${column}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="row spread toolbar"><small role="status">${model.total} ${model.total === 1 ? 'result' : 'results'} · Page ${model.page} of ${model.pages}</small>${pager}</div>`;
+  }
+
+  function githubRecords(view, model) {
+    const actions = view.github?.repository_full_name ? tools(
+      view.github.can_sync ? button('Sync repository','github-sync','RefreshCw') : '',
+      button('Open GitHub', 'github-open', 'ExternalLink', 'primary')) : go('Integrations','/integrations','Plug');
+    const controls = view.github?.repository_full_name ? `${segments(model.tabs, view.tab)}
+      <div class="row spread toolbar github-tools">
+        <input id="github-query" type="search" aria-label="Search ${escape(view.tab.toLowerCase())}" placeholder="Search by title, number or author" value="${escape(view.githubQuery)}">
+        ${tools(button(view.filter || 'Filter', 'filter', 'Filter'), button(view.sort || 'Sort', 'sort', 'SlidersHorizontal'))}
+      </div>` : '';
+    return `<main class="content">${heading('GitHub', model.hint, actions)}${controls}
+      <div id="github-results" tabindex="-1">${githubResults(view, model)}</div></main>`;
+  }
+
   function records(view, model) {
-    const actions = view.path === '/github' ? tools(
-      view.github?.can_sync && view.github.repository_full_name ? button('Sync repository','github-sync','RefreshCw') : '',
-      view.github?.repository_full_name ? button('Open GitHub', 'github-open', 'ExternalLink', 'primary') : go('Integrations','/integrations','Plug')) : model.action ? button(model.action, 'create', 'Plus', 'primary') : '';
+    if (view.path === '/github') return githubRecords(view, model);
+    const actions = model.action ? button(model.action, 'create', 'Plus', 'primary') : '';
     const table = `<div class="table-wrap"><table><thead><tr>${model.columns.map(column => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead><tbody>${model.rows.map(item => `<tr><td>${item.route ? go(item.title, item.route, '', 'plain') : item.action ? button(item.title, item.action, '', 'plain') : escape(item.title)}</td>${item.cells.map((cell, index) => `<td>${index === (model.statusIndex ?? 0) ? badge(cell) : escape(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const board = view.path === '/tasks' && view.board;
     const lanes = `<div class="board">${['To do', 'In progress', 'Blocked', 'Done'].map(label => {
@@ -267,5 +311,5 @@ function desktopViews(icons) {
     return `<main class="content analytics">${heading('Analytics', `Review activity in ${view.workspace.name} over the ${view.period.toLowerCase()}.`, button(view.period, 'period', 'Calendar'))}<div class="metrics">${metrics.map(([label, value]) => `<div class="metric"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div><section class="card chart-card"><h2>Tasks completed by week</h2><div class="chart" aria-label="Tasks completed by week"><ol class="chart-scale" aria-hidden="true">${[3, 2, 1, 0].map(i => `<li>${i * step}</li>`).join('')}</ol><div class="chart-bars">${view.weeks.map(({ label, total }) => `<div class="chart-column"><div class="chart-bar" style="--bar-share:${total / max}"><strong>${total}</strong></div><small>${escape(label)}</small></div>`).join('')}</div></div></section></main>`;
   }
 
-  return { escape, icon, button, go, tools, mark, avatar, heading, state, notice, badge, date, time, safeURL, profilePhoto, authorPhoto, labels, groups, shell, loadingPage, loadingList, composer, home, newChat, answerBody, thread, records, details, discussions, search, searchResults, inbox, workspaces, integrations, providerInfo, githubActions, analytics };
+  return { escape, icon, button, go, tools, mark, avatar, heading, state, notice, badge, date, time, safeURL, profilePhoto, authorPhoto, labels, groups, shell, loadingPage, loadingList, composer, home, newChat, answerBody, thread, records, githubResults, details, discussions, search, searchResults, inbox, workspaces, integrations, providerInfo, githubActions, analytics };
 }

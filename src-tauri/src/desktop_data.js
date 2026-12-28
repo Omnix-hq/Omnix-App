@@ -39,6 +39,17 @@ function desktopData(api, view) {
 
   function records(path, items, state) {
     const model = flags[path];
+    const github = path === '/github' && !state.phone;
+    const issues = state.tab === 'Issues' || (github && !state.tab && !state.github?.inherited);
+    if (github) {
+      const query = (state.githubQuery || '').trim().toLowerCase();
+      // Filter raw records before formatting dates and building table rows.
+      items = items.filter(item => {
+        if (Boolean(item.issue_number) !== issues) return false;
+        if (state.filter && cap(item.state) !== state.filter) return false;
+        return !query || `#${item.issue_number || item.number} ${item.title} @${item.author_login || ''}`.toLowerCase().includes(query);
+      });
+    }
     let rows = items.map(item => ({ item, ...makeRow(path, item, state) })).filter(({ item, cells }) => {
       if (state.filter && !cells.includes(state.filter)) return false;
       if (path === '/tasks' && state.tab === 'Assigned to me') return item.owner_user_id === state.user;
@@ -53,7 +64,7 @@ function desktopData(api, view) {
       if (path === '/sources' && state.tab === 'Connections') return !!(item.repository || item.connector_type);
       if (path === '/sources' && state.tab === 'GitHub') return !!item.repository;
       if (path === '/team') return !!item.status === (state.tab === 'Invitations');
-      if (path === '/github') return Boolean(item.issue_number) === (state.tab === 'Issues');
+      if (path === '/github' && state.phone) return Boolean(item.issue_number) === issues;
       return true;
     });
     const byName = (a, b) => a.title.localeCompare(b.title);
@@ -70,10 +81,16 @@ function desktopData(api, view) {
       const repo = state.github?.repository_full_name;
       const synced = state.github?.repository_synced_at;
       const hint = repo ? [repo, state.github.inherited && 'Shared by the super workspace',
-        synced && 'Synced ' + view.date(synced), state.tab !== 'Issues' && 'Latest 100 PRs'].filter(Boolean).join(' · ') : 'Choose a repository in Integrations.';
-      return { ...model, rows, hint, tabs: state.github?.inherited ? ['Pull requests'] : model.tabs,
-        empty: !repo ? 'No repository connected' : state.filter ? 'No matching records' :
-          state.tab === 'Issues' ? 'No synced issues' : 'No pull requests' };
+        synced && 'Synced ' + view.date(synced), issues ? (github && 'Up to 300 synced issues') : 'Latest 100 PRs'].filter(Boolean).join(' · ') : 'Choose a repository in Integrations.';
+      const total = rows.length;
+      const size = 20;
+      const pages = Math.max(1, Math.ceil(total / size));
+      const page = Math.min(state.githubPage || 1, pages);
+      if (github) rows = rows.slice((page - 1) * size, page * size);
+      return { ...model, rows, hint, total, page, pages,
+        tabs: state.github?.inherited ? ['Pull requests'] : github ? ['Issues', 'Pull requests'] : model.tabs,
+        empty: !repo ? 'No repository connected' : state.filter || state.githubQuery ? 'No matching records' :
+          issues ? 'No synced issues' : 'No pull requests' };
     }
     return { ...model, rows };
   }
