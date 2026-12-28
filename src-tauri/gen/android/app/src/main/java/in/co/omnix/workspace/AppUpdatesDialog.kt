@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class AppUpdatesDialog(private val activity: MainActivity) {
+    private val versions = TextView(activity)
     private val status = TextView(activity).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -41,6 +42,7 @@ internal class AppUpdatesDialog(private val activity: MainActivity) {
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(8))
+            addView(versions)
             addView(automatic, LinearLayout.LayoutParams(-1, dp(48)))
             addView(TextView(activity).apply {
                 text = "Download new versions when connected, even while Omnix is closed. You’ll still approve installation."
@@ -70,6 +72,7 @@ internal class AppUpdatesDialog(private val activity: MainActivity) {
             }
             render()
         }
+        AndroidAppUpdates.check(activity)
         val ticker = activity.lifecycleScope.launch {
             while (dialog.isShowing) {
                 render()
@@ -83,10 +86,18 @@ internal class AppUpdatesDialog(private val activity: MainActivity) {
     private fun render() {
         val update = AndroidAppUpdates.release(activity)
         val download = AndroidAppUpdates.download(activity)
+        val failed = AndroidAppUpdates.checkFailed(activity)
+        val latest = AndroidAppUpdates.latestVersion(activity) ?: update?.version
+        val heading = if (failed && latest != null) "Last known release" else "Latest stable release"
+        val summary = "Installed: ${BuildConfig.VERSION_NAME}\n$heading: ${latest ?: "Unknown"}"
+        if (versions.text.toString() != summary) versions.text = summary
         val label = when {
             message != null -> message
             verifying -> "Verifying the download…"
-            update == null && AndroidAppUpdates.checkFailed(activity) -> "Couldn’t check for updates. Try again."
+            update == null && failed -> "Couldn’t check for updates. Try again."
+            update == null && latest == null -> "Waiting for an update check…"
+            update == null && AppUpdateRelease.isNewer(latest.orEmpty(), BuildConfig.VERSION_NAME) ->
+                "No compatible Android download available."
             update == null -> "No update available."
             download.status == AndroidAppUpdates.Status.DOWNLOADING ->
                 "Downloading Omnix ${update.version}${download.percent?.let { " · $it%" }.orEmpty()}"

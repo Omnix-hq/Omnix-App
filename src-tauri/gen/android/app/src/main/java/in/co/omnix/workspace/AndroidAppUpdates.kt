@@ -36,6 +36,7 @@ internal object AndroidAppUpdates {
     private const val DOWNLOAD_CHANNEL = "omnix-app-updates"
     private const val DOWNLOAD_RETRY_AT = "downloadRetryAt"
     private const val AUTOMATIC_DOWNLOAD = "automaticDownload"
+    private const val LATEST_VERSION = "latestStableVersion"
     private const val LAST_CHECK = "lastCheck"
     private const val RETRY_AT = "retryAt"
     private const val CHECK_FAILED = "checkFailed"
@@ -55,6 +56,7 @@ internal object AndroidAppUpdates {
         AppUpdateRelease.stored(preferences(context).getString(RELEASE, null))
 
     fun automatic(context: Context) = preferences(context).getBoolean(AUTOMATIC, false)
+    fun latestVersion(context: Context) = preferences(context).getString(LATEST_VERSION, null)
     fun checkFailed(context: Context) = preferences(context).getBoolean(CHECK_FAILED, false)
 
     fun check(context: Context, force: Boolean = false) {
@@ -97,7 +99,10 @@ internal object AndroidAppUpdates {
             prefs.edit().putBoolean(CHECK_FAILED, result.isFailure)
                 .putLong(RETRY_AT, retryAt)
                 .putLong(LAST_CHECK, System.currentTimeMillis()).apply()
-            if (result.isSuccess) storeRelease(context, result.getOrNull())
+            result.onSuccess { (version, update) ->
+                storeRelease(context, update)
+                prefs.edit().putString(LATEST_VERSION, version).apply()
+            }
         }
         if (automatic(context)) runCatching { startDownload(context, automatic = true) }
         Unit

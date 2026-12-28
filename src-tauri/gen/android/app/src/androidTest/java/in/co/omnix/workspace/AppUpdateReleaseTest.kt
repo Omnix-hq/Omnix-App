@@ -39,6 +39,16 @@ class AppUpdateReleaseTest {
             .put("browser_download_url", url).put("digest", hash).put("size", 4096)))
 
     @Test
+    fun stableVersionDoesNotRequireAnUpgrade() {
+        val current = release().put("tag_name", "v0.0.0")
+            .put("html_url", "https://github.com/$oldOwner/releases/tag/v0.0.0")
+        assertEquals("0.0.0", AppUpdateRelease.stableVersion(current))
+        assertNull(AppUpdateRelease.fromRelease(current))
+        assertNull(AppUpdateRelease.stableVersion(release().put("prerelease", true)))
+        assertNull(AppUpdateRelease.stableVersion(release().put("html_url", "https://example.org")))
+    }
+
+    @Test
     fun acceptsMetadataFromTheStableRepositoryRouteBeforeAndAfterTransfer() {
         for (repository in listOf(oldOwner, newOwner)) {
             val update = requireNotNull(AppUpdateRelease.fromRelease(release(repository)))

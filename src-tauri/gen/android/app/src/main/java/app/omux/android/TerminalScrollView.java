@@ -1,6 +1,10 @@
 package app.omux.android;
 
 import android.content.Context;
+import android.graphics.Paint;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.LeadingMarginSpan;
 import android.view.MotionEvent;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
@@ -9,10 +13,42 @@ import android.widget.TextView;
 import androidx.appcompat.widget.AppCompatTextView;
 
 final class TerminalScrollView extends ScrollView {
+    // Keep the host's characters and style offsets intact, including for selection and copy.
+    static CharSequence alignRows(CharSequence source, Paint paint, boolean wrap) {
+        if (!wrap && !(source instanceof Spanned)) return source;
+        SpannableString rows = new SpannableString(source);
+        for (var margin : rows.getSpans(0, rows.length(), LeadingMarginSpan.Standard.class)) {
+            rows.removeSpan(margin);
+        }
+        if (!wrap) return rows;
+        String text = rows.toString();
+        int limit = Math.round(paint.measureText("        "));
+        for (int start = 0; start < text.length();) {
+            int end = text.indexOf('\n', start);
+            if (end < 0) end = text.length();
+            int body = start;
+            while (body < end && text.charAt(body) == ' ') body++;
+            if (body + 1 < end && "•◦▸▹‣›❯>│|*-".indexOf(text.charAt(body)) >= 0
+                    && text.charAt(body + 1) == ' ') {
+                body++;
+                while (body < end && text.charAt(body) == ' ') body++;
+            }
+            if (body > start && body < end) {
+                int indent = Math.min(limit, Math.round(paint.measureText(text, start, body)));
+                rows.setSpan(new LeadingMarginSpan.Standard(0, indent), start, Math.min(end + 1, text.length()),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            start = end + 1;
+        }
+        return rows;
+    }
+
     static final class Output extends AppCompatTextView {
         Output(Context context) {
             super(context);
             setTextIsSelectable(true);
+            setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+            setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
             setHorizontallyScrolling(true);
         }
 
