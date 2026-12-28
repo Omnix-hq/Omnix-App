@@ -2,6 +2,17 @@ name: Release candidates
 
 on:
   workflow_call:
+    secrets:
+      OMNIX_ANDROID_GOOGLE_SERVICES_BASE64:
+        required: false
+      OMNIX_ANDROID_KEYSTORE_BASE64:
+        required: false
+      OMNIX_ANDROID_STORE_PASSWORD:
+        required: false
+      OMNIX_ANDROID_KEY_ALIAS:
+        required: false
+      OMNIX_ANDROID_KEY_PASSWORD:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -22,7 +33,10 @@ defaults:
 
 jobs:
   metadata:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      github.repository == 'Omnix-hq/Omnix-App' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -89,30 +103,7 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
           WINDOWS_CERTIFICATE_THUMBPRINT: ${{ github.event_name == 'workflow_dispatch' && vars.WINDOWS_CERTIFICATE_THUMBPRINT || '' }}
           WINDOWS_TIMESTAMP_URL: ${{ github.event_name == 'workflow_dispatch' && vars.WINDOWS_TIMESTAMP_URL || '' }}
-        run: |
-          $signing = @($env:WINDOWS_CERTIFICATE, $env:WINDOWS_CERTIFICATE_PASSWORD,
-                       $env:WINDOWS_CERTIFICATE_THUMBPRINT, $env:WINDOWS_TIMESTAMP_URL)
-          $configured = @($signing | Where-Object { $_ }).Count
-          $config = @{}
-          if ($configured) {
-            if ($configured -ne $signing.Count -or $env:WINDOWS_CERTIFICATE_THUMBPRINT -notmatch '^[0-9a-fA-F]{40}$'
-                -or $env:WINDOWS_TIMESTAMP_URL -notmatch '^https://') { throw 'Incomplete Windows signing setup.' }
-            $pfx = Join-Path $env:RUNNER_TEMP 'windows-signing.pfx'
-            try {
-              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-              $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-              $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
-              if (!($cert | Where-Object { $_.HasPrivateKey -and $_.Thumbprint -eq $env:WINDOWS_CERTIFICATE_THUMBPRINT })) {
-                throw 'Configured identity does not match the existing Windows certificate.'
-              }
-            } finally { if (Test-Path $pfx) { Remove-Item -LiteralPath $pfx } }
-            $config = @{bundle = @{windows = @{certificateThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT
-                digestAlgorithm = 'sha256'; timestampUrl = $env:WINDOWS_TIMESTAMP_URL; tsp = $true}}}
-            "thumbprint=$($env:WINDOWS_CERTIFICATE_THUMBPRINT)" >> $env:GITHUB_OUTPUT
-          } else {
-            'Windows package: unsigned preview.' >> $env:GITHUB_STEP_SUMMARY
-          }
-          $config | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $env:RUNNER_TEMP 'omnix-windows.json')
+        run: ./scripts/configure_windows_signing.ps1
       - name: Build the Windows x64 NSIS installer
         shell: pwsh
         run: ./scripts/build_windows_installer.ps1 -Config "$env:RUNNER_TEMP/omnix-windows.json"
@@ -169,6 +160,8 @@ jobs:
             trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
             printf '%s' "$APPLE_API_KEY_BASE64" | base64 -D > "$APPLE_API_KEY_PATH"
           else
+            # An empty but defined certificate makes Tauri attempt PKCS#12 import.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_BASE64 APPLE_API_KEY_PATH
             export APPLE_SIGNING_IDENTITY=-
             echo 'macOS package: ad hoc signed preview, without notarization.' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -259,11 +252,18 @@ jobs:
           FIREBASE_CONFIG: ${{ secrets.OMNIX_ANDROID_GOOGLE_SERVICES_BASE64 }}
         run: |
           set -eu
+          : "${FIREBASE_CONFIG:?Missing OMNIX_ANDROID_GOOGLE_SERVICES_BASE64 in release-signing or caller secrets}"
           mkdir -p candidate
-          printf '%s' "$FIREBASE_CONFIG" | base64 --decode > src-tauri/gen/android/app/google-services.json
-          jq -e '.project_info.project_id == "omnix-61746" and
-            any(.client[]; .client_info.android_client_info.package_name == "in.co.omnix.workspace")' \
-            src-tauri/gen/android/app/google-services.json >/dev/null
+          umask 077
+          config=src-tauri/gen/android/app/google-services.json
+          if ! printf '%s' "$FIREBASE_CONFIG" | base64 --decode > "$config" 2>/dev/null ||
+             ! jq -e '.project_info.project_id == "omnix-61746" and
+               any(.client[]; .client_info.android_client_info.package_name == "in.co.omnix.workspace")' \
+               "$config" >/dev/null 2>&1; then
+            echo '::error::Production Firebase registration is invalid or does not match Omnix.'
+            rm -f "$config"
+            exit 1
+          fi
       - name: Build and verify the production APK
         env:
           KEYSTORE: ${{ secrets.OMNIX_ANDROID_KEYSTORE_BASE64 }}
@@ -288,6 +288,9 @@ jobs:
           bash scripts/verify_release_apk.sh "$apk" in.co.omnix.workspace "$VERSION" "$OMNIX_ANDROID_VERSION_CODE" "$FINGERPRINT"
           unzip -Z1 "$apk" | grep -x 'lib/arm64-v8a/libomuxnet.so'
           cp "$apk" candidate/omnix-android.apk
+      - name: Remove the production Firebase configuration
+        if: always()
+        run: rm -f src-tauri/gen/android/app/google-services.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: candidate-android
@@ -323,7 +326,7 @@ jobs:
             echo "Candidate $RELEASE_TAG from $GITHUB_SHA"
             echo
             if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              echo 'All required packages passed verification. Automatic publication follows.'
+              echo 'All required packages passed verification. A draft release awaits maintainer review.'
             else
               echo 'Manual candidate only. See docs/releasing.md for maintainer review.'
             fi
@@ -335,7 +338,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Omnix-hq/Omnix-App'
     needs: [metadata, manifest]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -346,7 +349,7 @@ jobs:
         with:
           name: release-review-bundle
           path: release
-      - name: Verify the complete bundle and publish the tested commit
+      - name: Verify the complete bundle and draft a release for the tested commit
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -368,5 +371,10 @@ jobs:
             echo "Tag $TAG already exists. Refusing to reuse it." >&2
             exit 1
           fi
+          existing_releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$existing_releases"; then
+            echo "Release or draft $TAG already exists. Refusing to overwrite it." >&2
+            exit 1
+          fi
           gh release create "$TAG" "${files[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" \
-            --latest --title "Omnix ${TAG#v}" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
+            --draft --title "Omnix ${TAG#v}" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
