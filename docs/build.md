@@ -43,6 +43,17 @@ The Windows preview installs through the per-user NSIS installer, for example `o
 
 Hosted workspace access is separate from setup. Even with the runtime present, the installed app needs the hosted Omnix service, which shows connection help when it cannot be reached. The preview is unsigned: verify the downloaded installer checksum and expect possible Microsoft Defender SmartScreen warnings.
 
+## Linux
+
+For an x86-64 Debian 12 build, install the native development libraries below alongside the Node and Rust prerequisites. Run the build in a Linux checkout after `npm ci`. On a desktop, open the packaged app from the applications menu after installation.
+
+```sh
+sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+npm run tauri -- build --bundles deb -- --locked
+```
+
+Find the package under `src-tauri/target/release/bundle/deb/`. Check it with `dpkg-deb --info` and test installation on a disposable Linux desktop before distributing it. This is a local build. The release workflow and in-app updater do not distribute Linux packages.
+
 ## Android
 
 Use Android Studio or the Android command-line tools, a supported JDK, and the Android SDK and NDK. Install the SDK platform declared by `compileSdk` in the [Gradle configuration](../src-tauri/gen/android/app/build.gradle.kts). The app runs on Android 8.0 (API 26) and later. Set `ANDROID_HOME` and `NDK_HOME` as described in the [Android prerequisites](https://v2.tauri.app/start/prerequisites/#android).

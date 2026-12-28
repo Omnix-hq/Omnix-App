@@ -24,6 +24,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const homeRoute = '/dashboard';
   const phone = platform === 'ios' || platform === 'android';
+  const githubTabs = { '/github/issues': 'Issues', '/github/pulls': 'Pull requests' };
+  if (!phone) Object.keys(githubTabs).forEach(route => desktopRoutes.add(route));
   const workspaceUrl = phone ? '/workspaces' : '/workspaces/hierarchy';
   const resume = phone ? makeResume?.(localStorage) : null;
   const updateKey = `omnix.appUpdate.available.${appVersion}`;
@@ -341,7 +343,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const reopenMentions = picker?.input.id === 'draft';
     if (reopenMentions) closeMentions();
     const focused = root.activeElement;
-    const field = ['draft', 'search', 'decision-query', 'channel-query'].includes(focused?.id) ? focused.id : '';
+    const field = ['draft', 'search', 'decision-query', 'channel-query', 'github-query'].includes(focused?.id) ? focused.id : '';
     const selection = field ? [focused.selectionStart, focused.selectionEnd] : [];
     if (field === 'search') selection.push(focused.selectionDirection);
     const scrollTarget = phone ? '.phone-body, .viewport > .content' : '.viewport';
@@ -500,10 +502,14 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       if (phone && !replace) mobileDepth += 1;
       history[method]({ ...history.state, omnixDesktop: true, omnixMobileDepth: mobileDepth }, '', route);
     }
-    const path = route.split('?')[0];
+    const pathname = route.split('?')[0];
+    const path = githubTabs[pathname] ? '/github' : pathname;
     const previous = routeViews.get(routeKey(path));
     state.threadRoot = phone && path === '/conversations' ? new URL(route, location.origin).searchParams.get('thread') : null;
     Object.assign(state, { route, path, tab: '', filter: '', sort: '', period: path === '/analytics' ? 'Last 30 days' : '', board: false, query: '' }, previous);
+    if (!phone && path === '/github') {
+      Object.assign(state, { tab: githubTabs[pathname] || 'Issues', filter: '', githubQuery: '', githubPage: 1 });
+    }
     state.draft = drafts.get(routeKey(route)) ?? resume?.draft(state.user, state.workspace?.id, route) ?? '';
     if (phone && !state.draft && new URL(route, location.origin).searchParams.get('starter') === 'release') state.draft = 'Summarize release readiness.';
     state.attachments = [];
@@ -663,14 +669,22 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const workspace = state.workspace?.id;
     if (!workspace || !online) return;
     const path = asRoute(target.dataset.action.slice(4)).split('?')[0];
-    if (!data.flags[path] && path !== '/conversations') return;
     clearTimeout(warmTimer);
+    if (path === '/github' || (!data.flags[path] && !['/conversations','/analytics','/dashboard','/notifications'].includes(path))) return;
+    const user = state.user;
     warmTimer = setTimeout(() => {
-      if (state.workspace?.id !== workspace || !target.isConnected || state.path === path) return;
-      const read = path === '/conversations'
-        ? api.get(data.scoped(workspace, 'channels'), { workspace })
-        : data.list(path, workspace);
-      read.catch(() => {});
+      if (api.context()?.user !== user || state.workspace?.id !== workspace || !target.isConnected || state.path === path) return;
+      const recent = pages.get(routeKey(path));
+      if (recent && Date.now() - recent.updated < freshFor) return;
+      const get = name => api.get(data.scoped(workspace, name), { workspace });
+      let requests;
+      if (path === '/analytics' || path === '/dashboard') {
+        requests = ['/history','/decisions','/tasks'].map(route => data.list(route, workspace));
+        if (path === '/dashboard') requests.push(get('mentions'));
+      } else if (path === '/notifications') {
+        requests = [get('mentions'), get('activity'), api.get('/workspace-invites', { workspace })];
+      } else requests = [path === '/conversations' ? get('channels') : data.list(path, workspace)];
+      Promise.allSettled(requests);
     }, 100);
   }
 
@@ -797,6 +811,60 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
   }
 
+  // Private repository data lives only for this page visit. A new visit must
+  // recheck access even when the workspace and repository name haven't changed.
+  async function githubRead(resource, query, workspace, pending) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    pending.signal.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(abort, readTimeout);
+    try {
+      return await transport.get(data.integration(workspace, resource) + query, {workspace, signal:controller.signal});
+    } finally {
+      clearTimeout(timer);
+      pending.signal.removeEventListener('abort', abort);
+    }
+  }
+
+  function readIssues(workspace, pending) {
+    return githubRead('issues', '&state=all', workspace, pending)
+      .then(items => ({ items }), error => ({ error }));
+  }
+
+  async function showIssues(pending, result) {
+    const { github, user, workspace } = state;
+    state.loadingIssues = true;
+    const { items, error } = await result;
+    if (pageRequest !== pending || pending.signal.aborted || api.context()?.user !== user || state.workspace?.id !== workspace.id) return;
+    state.loadingIssues = false;
+    state.issuesLoaded = true;
+    if (error) {
+      if ([401,403,404].includes(error.status)) {
+        pageData = null;
+        state.github = null;
+        dataError = errorMessage(error);
+        clearWorkspaceReads(user, workspace.id);
+      } else state.issueError = errorMessage(error);
+    } else {
+      const matches = data.array(items).filter(item => item.workspace_id === workspace.id &&
+        item.repository_full_name === github.repository_full_name && item.issue_number);
+      pageData = [...pageData, ...matches];
+    }
+    if (state.tab === 'Issues' || dataError) render();
+  }
+
+  function switchGithubTab(tab) {
+    if (state.github?.inherited || tab === state.tab) return;
+    const route = tab === 'Issues' ? '/github/issues' : '/github/pulls';
+    history.pushState({ ...history.state, omnixDesktop:true }, '', route);
+    Object.assign(state, { tab, route, filter:'', githubQuery:'', githubPage:1 });
+    if (tab === 'Issues' && !state.issuesLoaded && !state.loadingIssues) {
+      showIssues(pageRequest, readIssues(state.workspace.id, pageRequest));
+    }
+    render();
+    root.querySelector('[data-action="tab:' + tab + '"]')?.focus({preventScroll:true});
+  }
+
   async function loadPage(refresh = false) {
     pageRequest?.abort();
     searchRequest?.abort();
@@ -840,7 +908,28 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     }
     if (!workspace || (!online && phone) || (!liveChat && path !== '/integrations' && !refresh && recent && Date.now() - recent.updated < freshFor)) return;
     try {
-      if (path === '/github') {
+      if (path === '/github' && !phone) {
+        Object.assign(state, { github:null, issueError:'', loadingIssues:false, issuesLoaded:false });
+        // Only root workspaces can see issues. The API scopes both reads to the
+        // selected repository. Never display speculative results before validation.
+        const issues = state.tab === 'Issues' && !workspace.parent_workspace_id
+          ? readIssues(workspace.id, pending) : null;
+        const github = await githubRead('connection', '&include_pull_requests=true', workspace.id, pending);
+        if (!valid()) return;
+        const inherited = !!(github?.inherited || workspace.parent_workspace_id);
+        if (github?.repository_full_name) {
+          const expected = inherited ? workspace.parent_workspace_id : workspace.id;
+          const names = github.repository_full_name.split('/');
+          if ((expected && github.workspace_id !== expected) || names.length !== 2 ||
+              names.some(name => !/^[\w.-]{1,100}$/.test(name) || name === '.' || name === '..')) {
+            throw Object.assign(new Error('Repository unavailable.'), {status:403});
+          }
+          state.github = { ...github, inherited, can_sync: !inherited && github.can_sync };
+          if (inherited) state.tab = 'Pull requests';
+          pageData = data.array(github.pull_requests);
+          if (issues && !inherited) showIssues(pending, issues);
+        } else pageData = [];
+      } else if (path === '/github') {
         // Recheck parent access before displaying private repository content.
         const read = (resource, query) => transport.get(data.integration(workspace.id, resource) + query,
           {workspace: workspace.id, signal: pending.signal});
@@ -1225,6 +1314,41 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
 
   function form(title, description, fields, action, handler) {
     showDialog(title, `<form id="dialog-form" class="stack">${fields}<p class="notice error" id="form-error" role="alert" hidden></p><div class="dialog-actions">${v.button('Cancel', 'close', '', 'plain')}<button type="submit" class="primary">${v.escape(action)}</button></div></form>`, { description, submit: handler });
+  }
+
+  function linkGithubIssue(id) {
+    const issue = data.array(pageData).find(item => item.id === id && item.issue_number);
+    if (!issue || state.github?.inherited || issue.workspace_id !== state.workspace.id) return;
+    const pending = pageRequest;
+    const scope = scopeKey();
+    const current = () => pageRequest === pending && !pending.signal.aborted &&
+      scopeKey() === scope && api.context()?.user === state.user;
+    const types = [['Task','task'], ['Decision','decision'], ['Initiative','initiative']];
+    form('Link issue #' + issue.issue_number, issue.title, field('Record type','type',{ options:types }), 'Continue', async values => {
+      const type = values.get('type');
+      if (!current() || !types.some(([, key]) => key === type)) return;
+      const handler = dialogSubmit;
+      const records = await data.list('/' + type + 's', issue.workspace_id, pending.signal);
+      if (!current() || dialogSubmit !== handler) return;
+      const options = records.filter(record => record.workspace_id === issue.workspace_id &&
+        !data.array(issue.links).some(link => link.linked_type === type && link.linked_id === record.id))
+        .map(record => [record.title, record.id]);
+      if (!options.length) {
+        showDialog('No records available', '<p>All available records of this type are already linked, or none exist in this workspace.</p>');
+        return;
+      }
+      form('Link issue #' + issue.issue_number, issue.title, field('Workspace record','record',
+        { options:[['Choose a ' + type, ''], ...options], required:true }), 'Link record', async selection => {
+          const linked_id = selection.get('record');
+          if (!current() || !options.some(([, key]) => key === linked_id)) return;
+          const body = { linked_type:type, linked_id };
+          await request(data.integration(issue.workspace_id, 'issues/' + encodeURIComponent(id) + '/links'), {method:'POST', body});
+          if (!current()) return;
+          issue.links = [...data.array(issue.links), body];
+          render();
+          showMessage('Linked issue #' + issue.issue_number + ' to ' + type + '.');
+        });
+    });
   }
 
   function selectedRecord() {
@@ -1744,6 +1868,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           location.assign('/.well-known/omnix-update');
           break;
         case 'tab':
+          if (!phone && state.path === '/github') { switchGithubTab(value); break; }
           if (state.path === '/chat') state.sourceTab = value;
           else state.tab = value;
           if (state.path === '/github') state.filter = '';
@@ -1755,6 +1880,10 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           break;
         case 'layout': state.board = value === 'board'; render(); break;
         case 'filter': {
+          if (!phone && state.path === '/github') {
+            choices('Filter', state.tab === 'Issues' ? ['Any','Open','Closed'] : ['Any','Open','Draft','Merged','Closed'], 'filter-value:', target);
+            break;
+          }
           if (phone && state.path === '/search') {
             form('Filter', '', field('Type', 'type', { value: state.filter, options: [['Any', ''], ...['AI chat', 'Discussion', 'Decision', 'Task', 'Source', 'Initiative'].map(value => [value, value])] }) + field('Time', 'time', { value: state.period, options: [['Any time', ''], ...periods.map(value => [value, value])] }), 'Apply', values => {
               state.filter = values.get('type'); state.period = values.get('time'); render();
@@ -1765,10 +1894,10 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           choices('Filter', ['Any', ...entries], 'filter-value:', target);
           break;
         }
-        case 'filter-value': state.filter = value === 'Any' ? '' : value; closeDialog(); render(); break;
-        case 'clear-filter': state.filter = ''; state.period = ''; render(); break;
+        case 'filter-value': state.githubPage = 1; state.filter = value === 'Any' ? '' : value; closeDialog(); render(); break;
+        case 'clear-filter': state.githubPage = 1; state.githubQuery = ''; state.filter = ''; state.period = ''; render(); break;
         case 'sort': choices('Sort', ['Default', 'Name A–Z', 'Status', 'Newest first'], 'sort-value:', target); break;
-        case 'sort-value': state.sort = value === 'Default' ? '' : value; closeDialog(); render(); break;
+        case 'sort-value': state.githubPage = 1; state.sort = value === 'Default' ? '' : value; closeDialog(); render(); break;
         case 'period': choices('Time range', state.path === '/analytics' ? periods : ['Any time', ...periods], 'period-value:', target); break;
         case 'period-value':
           state.period = value === 'Any time' ? '' : value;
@@ -1929,6 +2058,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'invitation': await acceptInvite(value); break;
         case 'download': await download(value); break;
         case 'external': { const url = v.safeURL(value); if (url) window.open(url, '_blank', 'noopener'); break; }
+        case 'github-link': linkGithubIssue(value); break;
+        case 'github-page': {
+          state.githubPage = Number(value);
+          render();
+          const results = root.getElementById('github-results');
+          results.focus();
+          results.scrollIntoView({block:'start'});
+          break;
+        }
         case 'github-open': {
           const repo = state.github?.repository_full_name;
           if (repo) window.open('https://github.com/' + repo + (state.tab === 'Issues' ? '/issues' : '/pulls'), '_blank', 'noopener');
@@ -2086,6 +2224,12 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
 
   function input(event) {
     const target = event.target;
+    if (target.id === 'github-query') {
+      state.githubQuery = target.value;
+      state.githubPage = 1;
+      root.getElementById('github-results').innerHTML = v.githubResults(state, data.records('/github', data.array(pageData), state));
+      return;
+    }
     if (target.matches?.('textarea#draft, textarea[data-mentions]')) {
       const selection = target.id === 'draft' ? draftMentions.get(routeKey(state.route)) : formMentions;
       if (selection?.size) {
@@ -2239,7 +2383,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       }
       const initial = asRoute(location.href) || homeRoute;
       state.route = initial;
-      state.path = initial.split('?')[0];
+      const pathname = initial.split('?')[0];
+      state.path = githubTabs[pathname] ? '/github' : pathname;
       bootstrap(context);
     }
   }

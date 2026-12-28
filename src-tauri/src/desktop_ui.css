@@ -244,6 +244,21 @@ dialog.anchored::backdrop{background:transparent}
 .table-wrap th { height: 38px; font-weight: 550; }
 .table-wrap td { font-size: 13px; }
 .toolbar { margin-top: 14px; }
+.github-tools { flex-wrap: wrap; margin-bottom: 13px; }
+.github-tools input { flex: 1 1 270px; min-width: 0; max-width: 400px; }
+#github-results { min-width: 0; }
+#github-results td:first-child { white-space: normal; overflow-wrap: anywhere; }
+#github-results td:first-child button { justify-content: flex-start; overflow-wrap: anywhere; }
+#github-results td p { color: var(--sub); margin: 5px 0; line-height: 1.45; }
+#github-results td .badge { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 840px) {
+  #github-results thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #github-results tr { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 12px; }
+  #github-results tr + tr { border-top: 1px solid var(--line); }
+  #github-results td { width: auto; height: auto; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  #github-results td:first-child, #github-results td:nth-child(5) { width: 100%; }
+  #github-results .toolbar { flex-wrap: wrap; }
+}
 .toolbar + .table-wrap, .toolbar + .board { margin-top: 13px; }
 .toolbar button { min-height: 30px; font-weight: 550; }
 .chat-layout, .discussion { flex: 1; min-height: 0; }

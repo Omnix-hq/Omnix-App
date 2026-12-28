@@ -28,3 +28,19 @@ test('Newest first breaks timestamp ties by name, then by id, regardless of inpu
   assert.deepEqual(ids(data.records('/tasks', items, state('Newest first'))), ['1', '3', '2']);
   assert.deepEqual(ids(data.records('/tasks', [...items].reverse(), state('Newest first'))), ['1', '3', '2']);
 });
+
+test('desktop GitHub searches the full section before paging or sorting', () => {
+  const github = { repository_full_name: 'studio/demo' };
+  const issues = Array.from({ length: 25 }, (_, i) => ({
+    issue_number: i + 1, title: 'Report ' + (i + 1), state: i === 24 ? 'closed' : 'open', author_login: i === 24 ? 'Pat' : 'Sam',
+  }));
+  const records = [...issues, { number: 26, title: 'Release', state: 'draft' }];
+  const model = extra => data.records('/github', records, { tab: 'Issues', github, ...extra });
+  assert.equal(model().rows.length, 20);
+  assert.equal(model({githubPage: 2}).rows.length, 5);
+  assert.equal(model({githubQuery: '#25'}).rows[0].item.issue_number, 25);
+  assert.equal(model({githubQuery: '@pAT'}).total, 1);
+  assert.equal(model({filter: 'Closed', githubPage: 2}).page, 1);
+  assert.equal(model({tab: 'Pull requests', filter: 'Draft'}).total, 1);
+  assert.equal(model({phone: true}).rows.length, 25);
+});

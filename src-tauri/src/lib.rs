@@ -135,6 +135,7 @@ fn spark_workspace_page(url: &Url) -> bool {
             "/dashboard" | "/chat" | "/search" | "/notifications" | "/conversations" |
             "/decisions" | "/tasks" | "/initiatives" | "/sources" | "/integrations" |
             "/team" | "/analytics" | "/history" | "/workspace" | "/settings" | "/github" |
+            "/github/issues" | "/github/pulls" |
             "/files" | "/mentions" | "/onboarding"
         ) || url.path().starts_with("/settings/"))
 }
@@ -569,7 +570,8 @@ mod tests {
     #[cfg(desktop)]
     #[test]
     fn spark_opens_from_workspace_pages_only() {
-        for target in [HOME_URL, APP_URL, "https://www.omni-x.co.in/settings/workspace"] {
+        for target in [HOME_URL, APP_URL, "https://www.omni-x.co.in/settings/workspace",
+                       "https://www.omni-x.co.in/github/issues", "https://www.omni-x.co.in/github/pulls"] {
             assert!(spark_workspace_page(&Url::parse(target).unwrap()), "{target}");
         }
         for target in [

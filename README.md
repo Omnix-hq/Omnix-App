@@ -45,6 +45,7 @@ Open [the latest GitHub release](https://github.com/Omnix-hq/Omnix-App/releases/
 | **macOS Apple Silicon** | Downloadable ad hoc signed, unnotarized preview | Open the DMG and move Omnix to Applications. Check the release notes for signing and notarization status. [v0.1.7 preview](https://github.com/Omnix-hq/Omnix-App/releases/tag/v0.1.7) · [macOS build instructions](docs/build.md#macos) |
 | **Android ARM64**, Android 8 or later | Downloadable debug preview | In **Assets**, select `omnix-android-debug.apk`. Open the verified APK and follow Android’s installer prompts. Update an existing debug install in place to keep its data. [Latest release](https://github.com/Omnix-hq/Omnix-App/releases/latest) · [Android build instructions](docs/build.md#android) |
 | **iOS**, iOS 17 or later | Source build with Xcode and device signing | Follow the [iOS build instructions](docs/build.md#ios). App Store or TestFlight distribution is listed in release notes when available. |
+| **Linux x64** | Local Debian package from source | Follow the [Linux build instructions](docs/build.md#linux). |
 | **Web** | Hosted workspace | [Open Omnix in your browser](https://www.omni-x.co.in/dashboard). |
 
 Compare downloads with the release’s `SHA256SUMS.txt` before opening them. On Windows, run `Get-FileHash -Algorithm SHA256 .\omnix-windows-x64-setup.exe` when that asset is available. On macOS, run `shasum -a 256 <filename>`. See the [release verification guide](docs/releasing.md#verify-a-candidate) for package and signing checks.
@@ -80,6 +81,12 @@ Open **Discussions** from the menu or Workspace tools. Search channels by name, 
 Open **Decisions** from either the menu or Workspace tools for the same feed of team decisions. Swipe the channel strip to filter by status, search by author or text, and open a decision to review its rationale, change status or follow linked work. **New decision** lets you choose a status before saving.
 
 In **Workspace tools → Analytics**, choose 7, 30 or 90 calendar days. **Graph** shows activity over time. Tap a bar to inspect its date range. **Pie** shows the share of each activity. **Numbers** compares counts with the preceding period. Counts come from available workspace conversations, decisions and completed tasks. Missing categories appear as a dash.
+
+### Browse a GitHub repository on desktop
+
+In the desktop client built from source, open **Integrations → View GitHub**. The selected repository opens on **Issues**. Switch to **Pull requests** or open `/github/issues` and `/github/pulls` directly. Subspaces with inherited access show pull requests only.
+
+Search the synced snapshot by title, number or author, filter by state and browse 20 results at a time. Select a title to open it on GitHub. Use **Link record** on an issue to connect an existing task, decision or initiative in the same workspace. The snapshot covers up to 300 issues and the latest 100 pull requests. The connecting manager can refresh it with **Sync repository**. To change repositories, disconnect GitHub in Integrations and reconnect.
 
 ### Manage workspace work on mobile
 
