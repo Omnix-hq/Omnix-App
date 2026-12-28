@@ -13,6 +13,27 @@ const css = read('desktop_ui.css').replace('__OMNIX_WEB_LOGO__', 'url(data:image
 function transport() {
   return {
     context: () => ({ user: 'test', workspace: 'studio' }),
+    async request(url, { body, signal, workspace }) {
+      if (url !== '/chat/stream') throw Error(url);
+      const response = new Response(new ReadableStream({
+        start(controller) {
+          const send = event => controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\n'));
+          const stream = {
+            body, signal, workspace, send,
+            finish(content) {
+              send({ type: 'done', content });
+              controller.close();
+            },
+          };
+          window.stream = stream;
+          signal.addEventListener('abort', () => {
+            if (!stream.delayAbort) controller.error(signal.reason);
+          }, { once: true });
+        },
+      }));
+      window.stream.readerBody = response.body;
+      return response;
+    },
     async get(url) {
       if (url === '/workspaces/hierarchy') return [
         { id: 'studio', name: 'Studio', member_count: 3, subspaces: [
@@ -29,11 +50,7 @@ function transport() {
   };
 }
 
-async function check(browser, width, theme) {
-  const page = await browser.newPage({ viewport: {width, height: width === 360 ? 520 : 800} });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.setDefaultTimeout(5000);
+async function setup(page, theme) {
   const html = `<!doctype html><meta charset="utf-8"><body><script>${assets}
     localStorage.setItem('omnix.desktop.theme', '${theme}');
     installOmnixDesktop(${JSON.stringify(css)}, icons, desktopViews, desktopSettingsView, desktopData,
@@ -41,6 +58,82 @@ async function check(browser, width, theme) {
     </script>`;
   await page.route('**/*', route => route.request().isNavigationRequest()
     ? route.fulfill({contentType: 'text/html', body: html}) : route.abort());
+}
+
+async function checkChat(browser) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  const draft = page.locator('#draft');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const send = async text => {
+    await draft.fill(text);
+    await button('Send').click();
+    await button('Stop').waitFor();
+  };
+  try {
+    await page.clock.install();
+    await setup(page, 'light');
+    await page.goto('https://www.omni-x.co.in/chat');
+    await send('First question');
+    await page.evaluate(() => {
+      window.stream.send({ type: 'init', conversation_id: 'first' });
+      window.stream.send({ type: 'token', text: 'Partial answer' });
+    });
+    await page.getByText('Partial answer', { exact: true }).waitFor();
+    await draft.fill('Second question');
+    await button('Stop').click();
+    await button('Send').waitFor();
+    assert.equal(await button('Retry').count(), 0);
+    assert.equal(await page.locator('#feedback').textContent(), 'Response stopped.');
+    assert.equal(await page.locator('.answer').textContent(), 'Partial answer');
+    assert.equal(await draft.inputValue(), 'Second question');
+
+    await button('Send').click();
+    await button('Stop').waitFor();
+    await draft.fill('Keep this follow-up');
+    // Advance past the 45-second read timeout without a wall-clock wait.
+    await page.clock.fastForward(45_001);
+    await button('Retry').waitFor();
+    assert.equal(await draft.inputValue(), 'Keep this follow-up');
+    await button('Retry').click();
+    await button('Stop').waitFor();
+    assert.equal(await page.evaluate(() => window.stream.body.message), 'Second question');
+    await page.evaluate(() => window.stream.finish('Retried answer'));
+    await page.getByText('Retried answer', { exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), 'Keep this follow-up');
+    assert.equal(await page.locator('.bubble').count(), 2);
+
+    // Deliver a queued response even after the old workspace has been left.
+    await button('New chat').click();
+    await send('Studio question');
+    await page.evaluate(() => { window.stream.delayAbort = true; });
+    await button('Switch workspace').click();
+    await button('Switch to Research').click();
+    await page.getByRole('textbox', { name: 'Ask about Research…' }).fill('Research draft');
+    assert.equal(await page.evaluate(() => window.stream.workspace), 'studio');
+    assert.ok(await page.evaluate(() => window.stream.signal.aborted));
+    await page.evaluate(() => {
+      window.stream.send({ type: 'init', conversation_id: 'late' });
+      window.stream.finish('Late Studio answer');
+    });
+    await page.waitForFunction(() => !window.stream.readerBody.locked);
+    assert.equal(await button('Retry').count(), 0);
+    assert.equal(new URL(page.url()).search, '');
+    assert.equal(await page.getByText('Late Studio answer').count(), 0);
+    assert.equal(await draft.inputValue(), 'Research draft');
+    assert.deepEqual(errors, []);
+    console.log('Chat stream passed');
+  } finally { await page.close(); }
+}
+
+async function check(browser, width, theme) {
+  const page = await browser.newPage({ viewport: {width, height: width === 360 ? 520 : 800} });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  await setup(page, theme);
   const dialog = page.locator('dialog');
   const option = name => dialog.getByRole('button', {name, exact: true});
   const trigger = page.locator('.workspaceButton');
@@ -122,5 +215,6 @@ async function check(browser, width, theme) {
     await checkSparkPanel(browser);
     await check(browser, 1280, 'light');
     await check(browser, 360, 'dark');
+    await checkChat(browser);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
