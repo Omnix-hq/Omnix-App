@@ -33,6 +33,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Exercise unsigned and incomplete Windows signing settings
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ''
+          WINDOWS_CERTIFICATE_PASSWORD: ''
+          WINDOWS_CERTIFICATE_THUMBPRINT: ''
+          WINDOWS_TIMESTAMP_URL: ''
+        run: |
+          ./scripts/configure_windows_signing.ps1
+          $config = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'omnix-windows.json') | ConvertFrom-Json -AsHashtable
+          if ($config.Count -ne 0) { throw 'Unsigned preview config is not empty.' }
+          $env:WINDOWS_CERTIFICATE_THUMBPRINT = 'invalid'
+          try {
+            ./scripts/configure_windows_signing.ps1
+            throw 'Incomplete signing settings were unexpectedly accepted.'
+          } catch {
+            if ($_.Exception.Message -ne 'Incomplete Windows signing setup.') { throw }
+          }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
@@ -236,3 +255,12 @@ jobs:
       contents: write
       pull-requests: read
     uses: ./.github/workflows/release.yml
+    # The job is restricted to trusted main pushes. Forward only Android
+    # release credentials; the called release-signing environment can supply
+    # or override these. Missing values still fail the production APK build.
+    secrets:
+      OMNIX_ANDROID_GOOGLE_SERVICES_BASE64: ${{ secrets.OMNIX_ANDROID_GOOGLE_SERVICES_BASE64 }}
+      OMNIX_ANDROID_KEYSTORE_BASE64: ${{ secrets.OMNIX_ANDROID_KEYSTORE_BASE64 }}
+      OMNIX_ANDROID_STORE_PASSWORD: ${{ secrets.OMNIX_ANDROID_STORE_PASSWORD }}
+      OMNIX_ANDROID_KEY_ALIAS: ${{ secrets.OMNIX_ANDROID_KEY_ALIAS }}
+      OMNIX_ANDROID_KEY_PASSWORD: ${{ secrets.OMNIX_ANDROID_KEY_PASSWORD }}
