@@ -33,6 +33,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Exercise unsigned and incomplete Windows signing settings
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ''
+          WINDOWS_CERTIFICATE_PASSWORD: ''
+          WINDOWS_CERTIFICATE_THUMBPRINT: ''
+          WINDOWS_TIMESTAMP_URL: ''
+        run: |
+          ./scripts/configure_windows_signing.ps1
+          $config = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'omnix-windows.json') | ConvertFrom-Json -AsHashtable
+          if ($config.Count -ne 0) { throw 'Unsigned preview config is not empty.' }
+          $env:WINDOWS_CERTIFICATE_THUMBPRINT = 'invalid'
+          try {
+            ./scripts/configure_windows_signing.ps1
+            throw 'Incomplete signing settings were unexpectedly accepted.'
+          } catch {
+            if ($_.Exception.Message -ne 'Incomplete Windows signing setup.') { throw }
+          }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
@@ -99,6 +118,23 @@ jobs:
           # actionlint 1.7.12 predates GitHub's queue option. Check its value here until updated.
           grep -Fxq '  queue: max' .github/workflows/checks.yml
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore '^unexpected key "queue" for "concurrency" section\.'
+
+  search-caret:
+    name: Search caret in Chromium
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check Search selection after a sidebar refresh
+        run: |
+          python3 -m venv "$RUNNER_TEMP/search-caret"
+          source "$RUNNER_TEMP/search-caret/bin/activate"
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps --only-shell chromium
+          python tests/desktop-search-caret.browser.py
 
   android:
     name: Android debug build
@@ -236,3 +272,12 @@ jobs:
       contents: write
       pull-requests: read
     uses: ./.github/workflows/release.yml
+    # The job is restricted to trusted main pushes. Forward only Android
+    # release credentials; the called release-signing environment can supply
+    # or override these. Missing values still fail the production APK build.
+    secrets:
+      OMNIX_ANDROID_GOOGLE_SERVICES_BASE64: ${{ secrets.OMNIX_ANDROID_GOOGLE_SERVICES_BASE64 }}
+      OMNIX_ANDROID_KEYSTORE_BASE64: ${{ secrets.OMNIX_ANDROID_KEYSTORE_BASE64 }}
+      OMNIX_ANDROID_STORE_PASSWORD: ${{ secrets.OMNIX_ANDROID_STORE_PASSWORD }}
+      OMNIX_ANDROID_KEY_ALIAS: ${{ secrets.OMNIX_ANDROID_KEY_ALIAS }}
+      OMNIX_ANDROID_KEY_PASSWORD: ${{ secrets.OMNIX_ANDROID_KEY_PASSWORD }}
