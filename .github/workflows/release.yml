@@ -13,6 +13,20 @@ on:
         required: false
       OMNIX_ANDROID_KEY_PASSWORD:
         required: false
+      WINDOWS_CERTIFICATE:
+        required: false
+      WINDOWS_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_BASE64:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
