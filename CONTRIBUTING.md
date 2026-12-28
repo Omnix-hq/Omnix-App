@@ -45,6 +45,8 @@ Use `npm run tauri -- dev` for desktop development. Follow the [build guide](doc
 
 Run `npm test` for Rust or shared app changes. Build and exercise the affected platform for native or device changes. For documentation, verify the changed links and check the commands against the current setup.
 
+To exercise the workspace without an account, use Node 22 with Playwright and Chromium as in the [preview workflow](.github/workflows/screenshots.yml). Run `node tests/workspace-fixture.browser.cjs` from the repository root. Other browser tests can import `openWorkspace(page)` from that file to start on Home with two sample workspaces. For a different starting route or sample data, see the [collaboration test](tests/workspace-collaboration.browser.cjs).
+
 | Area | What to check |
 | --- | --- |
 | Sign-in | Complete sign-in, cancel the browser handoff, and sign out. Keep local loopback available for desktop auth tests. |
