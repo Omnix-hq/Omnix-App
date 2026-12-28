@@ -50,6 +50,7 @@ jobs:
         run: |
           mkdir -p "$OMNIX_PREVIEWS"
           node tests/workspace-fixture.browser.cjs
+          node tests/workspace-collaboration.browser.cjs
           node tests/desktop-workspace-switcher.browser.cjs
           node tests/mobile-workspace.browser.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
