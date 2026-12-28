@@ -54,10 +54,18 @@ internal data class AppUpdateRelease(val version: String, val notes: String, val
             return AppUpdateRelease(version, notes.trim().take(5000), digest, size, assetId)
         }
 
-        internal fun fromRelease(release: JSONObject): AppUpdateRelease? {
+        internal fun stableVersion(release: JSONObject): String? {
             if (release.opt("draft") != false || release.opt("prerelease") != false) return null
             val tag = release.optString("tag_name")
-            if (!tag.startsWith('v') || !isNewer(tag.drop(1), BuildConfig.VERSION_NAME)) return null
+            if (!tag.startsWith('v') || !versionPattern.matches(tag.drop(1))) return null
+            UpdateGitHub.repository(release, tag) ?: return null
+            return tag.drop(1)
+        }
+
+        internal fun fromRelease(release: JSONObject): AppUpdateRelease? {
+            val version = stableVersion(release) ?: return null
+            if (!isNewer(version, BuildConfig.VERSION_NAME)) return null
+            val tag = "v$version"
             val repository = UpdateGitHub.repository(release, tag) ?: return null
             val assets = release.optJSONArray("assets") ?: return null
             for (index in 0 until assets.length()) {
@@ -72,7 +80,11 @@ internal data class AppUpdateRelease(val version: String, val notes: String, val
             return null
         }
 
-        fun latest(): AppUpdateRelease? = fromRelease(UpdateGitHub.latest())
+        fun latest(): Pair<String, AppUpdateRelease?> {
+            val release = UpdateGitHub.latest()
+            val version = stableVersion(release) ?: throw IOException("Invalid release metadata.")
+            return version to fromRelease(release)
+        }
     }
 }
 

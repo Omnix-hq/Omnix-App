@@ -215,6 +215,27 @@ public class WorkspaceMobileTest {
         });
     }
 
+    @Test public void wrapKeepsIndentationWithoutChangingCopiedText() {
+        var paint = new android.text.TextPaint();
+        paint.setTypeface(android.graphics.Typeface.MONOSPACE);
+        paint.setTextSize(20);
+        var source = new android.text.SpannableString("• The combined release is ready\n    ▸ Running git status\nplain");
+        var color = new android.text.style.ForegroundColorSpan(0xff112233);
+        source.setSpan(color, 2, 5, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        var wrapped = (android.text.Spanned) TerminalScrollView.alignRows(source, paint, true);
+        var type = android.text.style.LeadingMarginSpan.class;
+        var margins = wrapped.getSpans(0, wrapped.length(), type);
+        assertEquals(2, margins.length);
+        assertEquals(0, margins[0].getLeadingMargin(true));
+        assertEquals(Math.round(paint.measureText("• ")), margins[0].getLeadingMargin(false));
+        assertEquals(Math.round(paint.measureText("    ▸ ")), margins[1].getLeadingMargin(false));
+        assertEquals(source.toString(), wrapped.toString());
+        var plain = (android.text.Spanned) TerminalScrollView.alignRows(wrapped, paint, false);
+        assertEquals(0, plain.getSpans(0, plain.length(), type).length);
+        assertEquals(2, plain.getSpanStart(color));
+        assertEquals(source.toString(), plain.toString());
+    }
+
     @Test public void wrappedTerminalHoldsFrameForDragAndSelection() {
         var runner = InstrumentationRegistry.getInstrumentation();
         runner.runOnMainSync(() -> {

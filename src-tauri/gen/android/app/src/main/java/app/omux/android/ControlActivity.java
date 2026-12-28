@@ -379,6 +379,9 @@ public final class ControlActivity extends ComponentActivity {
     private TextView output;
     private TerminalFrame renderedFrame;
     private android.app.AlertDialog commandReviewDialog;
+    private ApprovalChoices approvalChoices;
+    private TextView choiceLabel;
+    private Button reviewButton;
     private String historyCursor = "";
     private boolean loadingHistory;
     private int historyGeneration;
@@ -908,6 +911,12 @@ public final class ControlActivity extends ComponentActivity {
             pushToast("The prompt changed. Wait for the current request to load.");
             return;
         }
+        var choice = approvalChoices == null ? null : approvalChoices.current();
+        if (choice == ApprovalChoices.Choice.DESKTOP) {
+            dialog.setMessage("To allow future commands, choose this option in Codex on your computer.")
+                    .setPositiveButton("Done", null).show();
+            return;
+        }
         LinearLayout body = column();
         body.setPadding(dp(22), dp(12), dp(22), dp(12));
         body.setBackgroundColor(colors.background());
@@ -935,10 +944,12 @@ public final class ControlActivity extends ComponentActivity {
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(body);
         dismissCommandReview();
-        commandReviewDialog = dialog.setView(scroll)
-                .setNeutralButton("Cancel", null)
-                .setNegativeButton("Disallow", (view, choice) -> decideCommandPermission(attempt, terminal, false))
-                .setPositiveButton("Allow", (view, choice) -> decideCommandPermission(attempt, terminal, true)).show();
+        dialog.setView(scroll).setNeutralButton("Cancel", null);
+        if (choice != ApprovalChoices.Choice.ALLOW)
+            dialog.setNegativeButton("Disallow", (view, which) -> decideCommandPermission(attempt, terminal, false));
+        if (choice != ApprovalChoices.Choice.DENY)
+            dialog.setPositiveButton("Allow once", (view, which) -> decideCommandPermission(attempt, terminal, true));
+        commandReviewDialog = dialog.show();
     }
 
     private void dismissCommandReview() {
@@ -1551,7 +1562,10 @@ public final class ControlActivity extends ComponentActivity {
         terminalTextSize = Math.max(11, Math.min(22, value));
         getSharedPreferences("omux-display", MODE_PRIVATE).edit().putInt("font", terminalTextSize).apply();
         if (size != null) size.setText("Text size · " + terminalTextSize + " sp");
-        else if (output != null) output.setTextSize(terminalTextSize);
+        else if (output != null) {
+            output.setTextSize(terminalTextSize);
+            if (wrapTerminal) displayOutput(output.getText());
+        }
     }
 
     private void openTailscale() {
@@ -2463,10 +2477,25 @@ public final class ControlActivity extends ComponentActivity {
                             : "Review the request in Codex. Use the arrow keys and Return to choose.", 14, TERMINAL_MUTED);
             place(composer, guidance, 4);
         }
+        approvalChoices = null;
+        choiceLabel = null;
+        reviewButton = null;
         boolean structuredApproval = terminal != null && terminal.permissionReview() != null
                 && terminal.canApproveCodexPermission() && canWrite(terminal);
         if (structuredApproval) {
-            place(composer, button("Review request", true, () -> showCommandPermission(terminal)), 6);
+            choiceLabel = label("", 14, TERMINAL_TEXT);
+            choiceLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            place(composer, choiceLabel, 4);
+            toolbar.removeView(keys);
+            keys.setGravity(Gravity.CENTER_VERTICAL);
+            keys.addView(terminalButton("↑", "Previous permission option", () -> moveChoice(-1)), dp(48), dp(48));
+            var down = new LinearLayout.LayoutParams(dp(48), dp(48));
+            down.setMargins(dp(6), 0, dp(10), 0);
+            keys.addView(terminalButton("↓", "Next permission option", () -> moveChoice(1)), down);
+            reviewButton = button("Review request", true, () -> showCommandPermission(terminal));
+            keys.addView(reviewButton, new LinearLayout.LayoutParams(0, -2, 1));
+            place(composer, keys, 6);
+            moveChoice(0);
         } else if ("permission".equals(nativeAction)) {
             key("Up", "\u001b[A");
             key("Down", "\u001b[B");
@@ -2559,7 +2588,7 @@ public final class ControlActivity extends ComponentActivity {
                         return;
                     }
                     outputScroll.beforePrepend();
-                    output.setText(new android.text.SpannableStringBuilder(page.text()).append(output.getText()));
+                    displayOutput(new android.text.SpannableStringBuilder(page.text()).append(output.getText()));
                 });
             } catch (IOException | JSONException error) {
                 runOnUiThread(() -> {
@@ -2577,6 +2606,10 @@ public final class ControlActivity extends ComponentActivity {
         if (output.getText() instanceof android.text.Spannable text) android.text.Selection.removeSelection(text);
         outputScroll.latest();
         scheduleRefresh(0);
+    }
+
+    private void displayOutput(CharSequence text) {
+        output.setText(TerminalScrollView.alignRows(text, output.getPaint(), wrapTerminal));
     }
 
     private void attachOutput() {
@@ -2661,11 +2694,18 @@ public final class ControlActivity extends ComponentActivity {
                         || !screen.reviewToken().equals(renderedFrame.reviewToken())
                         || !java.util.Objects.equals(screen.approvalAttention(), renderedFrame.approvalAttention()))) {
                 outputScroll.beforeFrame(followOutput);
+                if (reviewButton != null && (renderedFrame == null
+                        || !screen.reviewToken().equals(renderedFrame.reviewToken())
+                        || !screen.approvalAttention().equals(renderedFrame.approvalAttention())
+                        || !screen.text().equals(renderedFrame.text()))) {
+                    approvalChoices = screen.command().isEmpty() ? null : ApprovalChoices.parse(screen.text());
+                    moveChoice(0);
+                }
                 renderedFrame = screen;
                 historyCursor = screen.historyCursor();
                 output.setTextColor(screen.textColor());
                 outputScroll.setBackgroundColor(screen.canvasColor());
-                output.setText(screen.styledText());
+                displayOutput(screen.styledText());
             }
         }
         boolean running = terminal != null && terminal.running();
@@ -2722,6 +2762,15 @@ public final class ControlActivity extends ComponentActivity {
         expandInput.setText(inputExpanded ? "↙" : "↗");
         expandInput.setContentDescription(inputExpanded ? "Collapse command editor" : "Expand command editor");
         input.requestFocus();
+    }
+
+    private void moveChoice(int direction) {
+        if (approvalChoices != null) approvalChoices.move(direction);
+        choiceLabel.setText(approvalChoices == null ? "" : approvalChoices.label());
+        choiceLabel.setVisibility(approvalChoices == null ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < 2; i++) keys.getChildAt(i).setVisibility(approvalChoices == null ? View.GONE : View.VISIBLE);
+        reviewButton.setText(approvalChoices != null && approvalChoices.current() == ApprovalChoices.Choice.DESKTOP
+                ? "On computer only" : "Review request");
     }
 
     private void key(String name, String value) {
@@ -3157,6 +3206,7 @@ public final class ControlActivity extends ComponentActivity {
                     getSharedPreferences("omux-display", MODE_PRIVATE).edit().putBoolean("wrap", wrapTerminal).apply();
                     outputScroll.beforeFrame(followOutput);
                     attachOutput();
+                    displayOutput(output.getText());
                     return true;
                 });
         menu.getMenu().add("Return to Omnix").setOnMenuItemClickListener(item -> {
