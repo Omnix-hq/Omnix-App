@@ -1,13 +1,8 @@
 // Run with Node and Playwright Chromium. All API calls use synthetic data.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const source = name => fs.readFileSync(path.join(__dirname, '..', 'src-tauri', 'src', name), 'utf8');
-const svg = fs.readFileSync(path.join(__dirname, '..', 'src-tauri/icons/omnix-web.svg')).toString('base64');
-const css = (source('desktop_ui.css') + '\n' + source('mobile_ui.css')).replace('__OMNIX_WEB_LOGO__', 'url(data:image/svg+xml;base64,' + svg + ')');
-const assets = ['desktop_icons', 'desktop_views', 'mobile_views', 'desktop_settings_view', 'desktop_data', 'desktop_ui', 'mobile_resume'].map(name => source(name+'.js')).join('\n');
-const origin = 'https://www.omni-x.co.in';
+const { openWorkspace, origin } = require('./workspace-fixture.browser.cjs');
+
 function transport() {
   const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const workspace = {id:'studio',name:'Studio',current_user_role:'founder'};
@@ -54,18 +49,12 @@ async function check(browser, platform) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(4000);
-  const html = '<!doctype html><meta charset="utf-8"><body><script>' + assets +
-    '\ninstallOmnixDesktop(' + JSON.stringify(css) + ', icons, ' + (phone ? 'mobileViews' : 'desktopViews') +
-    ', desktopSettingsView, desktopData,' + transport.toString() +
-    ', () => {}, "", "' + platform + '", "", mobileResume, "0.2.1")</script></body>';
-  await page.route('**/*', route => route.request().isNavigationRequest()
-    ? route.fulfill({contentType:'text/html', body:html}) : route.abort());
   const draft = page.locator('#draft');
   const list = page.getByRole('listbox');
   const button = name => page.getByRole('button',{name,exact:true});
   const lastBody = () => page.evaluate(()=>window.posts.at(-1)?.body);
   try {
-    await page.goto(origin+'/conversations?id=team');
+    await openWorkspace(page, { platform, transport, start: '/conversations?id=team' });
     await page.getByText('Welcome',{exact:true}).waitFor();
     await page.waitForFunction(() => [...document.querySelector('#omnix-desktop').shadowRoot.querySelectorAll('.transcript img')].filter(img => img.naturalWidth).length === 2);
     await button('Mention a teammate').click();
