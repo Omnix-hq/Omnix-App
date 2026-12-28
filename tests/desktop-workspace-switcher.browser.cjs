@@ -3,6 +3,7 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const checkSparkPanel = require('./spark.browser.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, '../src-tauri/src', file), 'utf8');
 const assets = ['desktop_icons', 'desktop_views', 'desktop_settings_view', 'desktop_data', 'desktop_ui']
   .map(name => read(name + '.js')).join('\n');
@@ -118,6 +119,7 @@ async function check(browser, width, theme) {
 (async () => {
   const browser = await chromium.launch();
   try {
+    await checkSparkPanel(browser);
     await check(browser, 1280, 'light');
     await check(browser, 360, 'dark');
   } finally { await browser.close(); }
