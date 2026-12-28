@@ -110,17 +110,19 @@ function desktopData(api, view) {
     return { title: item.title, status, type: { '/decisions': 'Decision', '/tasks': 'Task', '/initiatives': 'Initiative' }[path], sections, properties, related, statusChoices: flags[path].statusChoices, edit: path !== '/decisions' };
   }
 
-  async function search(workspace, query, signal) {
-    const params = new URLSearchParams({ q: query, limit: '50' });
+  async function search(workspace, query, signal, cursor = 0) {
+    const params = new URLSearchParams({ q: query, limit: '50', cursor: String(cursor) });
     const result = await api.get(scoped(workspace, 'search') + '?' + params, { signal, workspace });
     const items = result.items ?? Object.values(result).flatMap(array);
     const names = { conversation: 'Discussion', channel: 'Discussion', decision: 'Decision', task: 'Task', document: 'Source', file: 'Source', source: 'Source', initiative: 'Initiative', chat: 'AI chat' };
-    return items.flatMap(item => {
+    const rows = items.flatMap(item => {
       const link = view.safeURL(item.url);
       if (!item.title || !link || new URL(link).origin !== location.origin) return [];
       const url = new URL(link);
       return [{ ...item, route: url.pathname + url.search, label: url.pathname === '/chat' ? 'AI chat' : names[item.type] || cap(item.type) }];
     });
+    const next = result.pagination?.next_cursor;
+    return { items: rows, nextCursor: Number.isInteger(next) && next > cursor ? next : null };
   }
 
   function list(path, workspace, signal, mobile = false) {
