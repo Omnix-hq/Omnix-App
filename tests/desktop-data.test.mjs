@@ -44,3 +44,16 @@ test('desktop GitHub searches the full section before paging or sorting', () => 
   assert.equal(model({tab: 'Pull requests', filter: 'Draft'}).total, 1);
   assert.equal(model({phone: true}).rows.length, 25);
 });
+
+test('unnamed team members get distinct labels numbered within each list', () => {
+  const teamState = { tab: 'Members', workspace: { name: 'Engineering' } };
+  const items = [
+    { id: 'a', role: 'editor' },
+    { id: 'b', role: 'editor' },
+    { id: 'c', role: 'viewer', full_name: 'Ada Lovelace' },
+  ];
+  const titles = () => data.records('/team', items, teamState).rows.map(row => row.title);
+  assert.deepEqual(titles(), ['Workspace member 1, Editor', 'Workspace member 2, Editor', 'Ada Lovelace']);
+  // A second rendering of the same list starts its own numbering.
+  assert.deepEqual(titles(), ['Workspace member 1, Editor', 'Workspace member 2, Editor', 'Ada Lovelace']);
+});
