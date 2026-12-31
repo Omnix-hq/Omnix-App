@@ -17,9 +17,18 @@ const views = settingsViews();
 async function nativeAvatar(name, photo, { nativeSettings } = views) {
   const elements = new Map();
   function element(tag, classes = '') {
+    const listeners = new Map();
+    let content = '', src;
     const node = {
       tag, dataset: {}, children: [], isConnected: true,
-      setAttribute() {}, addEventListener() {},
+      setAttribute() {},
+      addEventListener(type, listener) { listeners.set(type, listener); },
+      dispatchEvent(event) { listeners.get(event.type)?.(event); },
+      get textContent() { return content; },
+      set textContent(value) { content = String(value); this.children = []; },
+      srcAssignments: 0,
+      get src() { return src; },
+      set src(value) { src = value; this.srcAssignments++; },
       append(...nodes) { this.children.push(...nodes); },
       replaceChildren(...nodes) { this.children = nodes; },
       querySelector: selector => elements.get(selector),
@@ -74,4 +83,34 @@ test('Without Intl.Segmenter, initials keep full code points and composed accent
     assert.equal((await nativeAvatar(name, undefined, legacy)).textContent, expected);
     assert.ok(panel(name, undefined, legacy).includes('>' + expected + '</span>'));
   }
+});
+
+for (const name of ['👩🏽‍💻 Alex', 'e\u0301mile Torres', 'Ada Lovelace']) {
+  test('Failed photo falls back to the same initials as no photo: ' + name, async () => {
+    const photo = 'https://example.test/photo.png';
+    const expected = (await nativeAvatar(name)).textContent;
+    const avatar = await nativeAvatar(name, photo);
+    const image = avatar.children[0];
+    image.dispatchEvent({ type: 'error' });
+    assert.equal(avatar.textContent, expected);
+    assert.equal(avatar.children.length, 0);
+    assert.equal(image.src, photo);
+    assert.equal(image.srcAssignments, 1);
+  });
+}
+
+test('Successful photo remains rendered', async () => {
+  const photo = 'https://example.test/photo.png';
+  const avatar = await nativeAvatar('Ada Lovelace', photo);
+  const image = avatar.children[0];
+  image.dispatchEvent({ type: 'load' });
+  assert.equal(avatar.children[0], image);
+  assert.equal(image.src, photo);
+  assert.equal(image.srcAssignments, 1);
+});
+
+test('Disallowed photo URL still shows initials', async () => {
+  const avatar = await nativeAvatar('Ada Lovelace', 'http://example.test/photo.png');
+  assert.equal(avatar.textContent, 'AL');
+  assert.equal(avatar.children.length, 0);
 });

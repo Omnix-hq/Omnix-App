@@ -137,19 +137,23 @@ function nativeSettings({ doc, element, button, link, workspaceName, api }) {
     const identity = element('div', 'on-profile-identity');
     const avatar = element('span', 'on-profile-avatar');
     avatar.setAttribute('aria-hidden', 'true');
-    const uri = photo || value.avatar_url;
-    if (uri && (/^https:\/\//i.test(uri) || /^data:image\/(jpeg|png|webp);base64,/i.test(uri))) {
-      const image = element('img');
-      image.src = uri;
-      image.alt = '';
-      avatar.append(image);
-    } else {
+    const showInitials = () => {
       const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
       avatar.textContent = displayName.trim().split(/\s+/, 2).map(word => {
         if (!graphemes) return Array.from(word.normalize('NFC'))[0];
         const [first] = graphemes.segment(word);
         return first?.segment;
       }).join('').toUpperCase();
+    };
+    const uri = photo || value.avatar_url;
+    if (uri && (/^https:\/\//i.test(uri) || /^data:image\/(jpeg|png|webp);base64,/i.test(uri))) {
+      const image = element('img');
+      image.alt = '';
+      image.addEventListener('error', showInitials, { once: true });
+      avatar.append(image);
+      image.src = uri;
+    } else {
+      showInitials();
     }
     const description = element('div', 'on-profile-copy');
     description.append(element('h3', '', displayName), element('p', '', 'Your profile is visible to people in your workspaces.'));
