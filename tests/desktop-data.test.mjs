@@ -58,14 +58,22 @@ test('unnamed team members get distinct labels numbered within each list', () =>
   assert.deepEqual(titles(), ['Workspace member 1, Editor', 'Workspace member 2, Editor', 'Ada Lovelace']);
 });
 
-test('unnamed member numbering restarts at 1 for a different workspace', () => {
-  const items = [
-    { id: 'x', role: 'admin' },
-    { id: 'y', role: 'admin' },
+test('unnamed member numbering restarts at 1 for a different workspace with its own members', () => {
+  const engineering = [
+    { id: 'eng-uuid-1', role: 'editor' },
+    { id: 'eng-uuid-2', role: 'editor' },
   ];
-  const titles = workspace => data.records('/team', items, { tab: 'Members', workspace: { name: workspace } }).rows.map(row => row.title);
-  assert.deepEqual(titles('Engineering'), ['Workspace member 1, Admin', 'Workspace member 2, Admin']);
-  assert.deepEqual(titles('Design'), ['Workspace member 1, Admin', 'Workspace member 2, Admin']);
+  const design = [
+    { id: 'design-uuid-1', role: 'admin' },
+    { id: 'design-uuid-2', role: 'admin' },
+  ];
+  const titles = (workspace, items) => data.records('/team', items, { tab: 'Members', workspace: { name: workspace } }).rows.map(row => row.title);
+  assert.deepEqual(titles('Engineering', engineering), ['Workspace member 1, Editor', 'Workspace member 2, Editor']);
+  assert.deepEqual(titles('Design', design), ['Workspace member 1, Admin', 'Workspace member 2, Admin']);
+  // Labels show the role only, never the member ID.
+  for (const title of [...titles('Engineering', engineering), ...titles('Design', design)]) {
+    assert.doesNotMatch(title, /uuid/);
+  }
 });
 
 test('team labels keep name, email and handle precedence and unnamed invitations unchanged', () => {
