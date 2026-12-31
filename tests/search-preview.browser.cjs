@@ -9,6 +9,19 @@ const items = [
   { id: '2', type: 'decision', url: '/decisions?id=2', title: 'Naming', context: 'Use .* after [Draft]' },
   { id: '3', type: 'task', url: '/tasks?id=3', title: '[draft] Checklist', preview: 'Ready for review' },
 ];
+const filterItems = [
+  { id: '4', type: 'source', url: '/sources?id=4', title: 'Project brief', preview: 'Orbit goals' },
+  { id: '5', type: 'file', url: '/files?id=5', title: 'Budget sheet', preview: 'Orbit costs' },
+  { id: '6', type: 'document', url: '/documents?id=6', title: 'Meeting notes', preview: 'Orbit kickoff' },
+  { id: '7', type: 'task', url: '/tasks?id=7', title: 'Book room', preview: 'Orbit planning' },
+];
+
+async function checkTitles(rows, expected) {
+  assert.equal(await rows.count(), expected.length);
+  for (const title of expected) {
+    assert.ok(await rows.filter({ hasText: title }).isVisible(), 'Expected result: ' + title);
+  }
+}
 
 async function check(browser, platform) {
   const dialog = platform === 'dialog';
@@ -25,12 +38,15 @@ async function check(browser, platform) {
       'desktop_settings_view', 'desktop_data', 'desktop_ui'];
     await page.addScriptTag({ content: assets.map(name => read(name + '.js')).join('\n') });
     const css = dialog ? read('native_ui.css') : read('desktop_ui.css') + (phone ? read('mobile_ui.css') : '');
-    await page.evaluate(({ platform, phone, items, css }) => {
+    await page.evaluate(({ platform, phone, items, filterItems, css }) => {
       const api = {
         context: () => ({ user: 'sample', workspace: 'studio' }),
         sameScope: () => true,
         async get(url) {
-          if (url.startsWith('/workspaces/studio/search?')) return { items };
+          if (url.startsWith('/workspaces/studio/search?')) {
+            const query = new URL(url, location.origin).searchParams.get('q');
+            return { items: query === 'Orbit' ? filterItems : items };
+          }
           if (url === '/workspaces' || url === '/workspaces/hierarchy') return [{ id: 'studio', name: 'Studio' }];
           return [];
         },
@@ -41,18 +57,38 @@ async function check(browser, platform) {
         document.documentElement.dataset.omnixApp = '';
         document.head.append(element('style', '', css));
         nativeSearch({ doc: document, element, api, workspaceName: () => 'Studio',
-          button: label => element('button', '', label),
+          button: (label, action) => {
+            const control = element('button', '', label);
+            control.addEventListener('click', action);
+            return control;
+          },
           link: (label, href) => Object.assign(element('a', '', label), { href }),
         }).open();
       } else {
         installOmnixDesktop(css, icons, phone ? mobileViews : desktopViews, desktopSettingsView,
           desktopData, () => api, () => {}, '', platform, '', null, '0.2.1');
       }
-    }, { platform, phone, items, css });
+    }, { platform, phone, items, filterItems, css });
     const input = page.getByRole('searchbox');
     const rows = page.locator(dialog ? '.on-search-results a' : '#search-results button.record-row');
+    if (dialog) {
+      const allTitles = filterItems.map(item => item.title);
+      await input.fill('Orbit');
+      await rows.first().waitFor();
+      await checkTitles(rows, allTitles);
+      assert.deepEqual(await rows.locator('mark').allTextContents(), Array(4).fill('Orbit'));
+      await page.getByText('Filters', { exact: true }).click();
+      const type = page.getByRole('combobox', { name: 'Type', exact: true });
+      await type.selectOption({ label: 'Sources' });
+      await checkTitles(rows, ['Project brief', 'Budget sheet', 'Meeting notes']);
+      await type.selectOption({ label: 'Tasks' });
+      await checkTitles(rows, ['Book room']);
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      await checkTitles(rows, allTitles);
+    }
     await input.fill(' [draft] ');
     await rows.nth(2).waitFor();
+    if (dialog) await checkTitles(rows, items.map(item => item.title));
     assert.deepEqual(await rows.locator('mark').allTextContents(), ['[DRAFT]', '[draft]', '[Draft]']);
     assert.equal(await rows.locator('b').count(), 0);
     assert.ok((await rows.first().textContent()).includes(items[0].preview));
