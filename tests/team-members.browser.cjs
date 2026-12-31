@@ -72,6 +72,8 @@ async function check(browser) {
   } finally { await page.close(); }
 }
 
+module.exports = check;
+
 if (require.main === module) {
   (async () => {
     const browser = await chromium.launch(process.env.TEST_CHROMIUM ? { executablePath: process.env.TEST_CHROMIUM } : {});
