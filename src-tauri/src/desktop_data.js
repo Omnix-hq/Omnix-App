@@ -23,7 +23,7 @@ function desktopData(api, view) {
     '/github': { columns: ['Title', 'State', 'Author', 'Updated'], tabs: ['Pull requests', 'Issues'], icon: 'Github' },
   };
 
-  function makeRow(path, item, state) {
+  function makeRow(path, item, state, ordinal) {
     const updated = view.date(first(item, 'updated_at', 'created_at'));
     const owner = path === '/decisions' ? first(item,'owner_name','creator_name','owner_email') || 'Unassigned' : item.owner_user_id && item.owner_user_id === state.user ? 'You' : first(item, 'owner_name', 'owner_email')
       || (item.owner_user_id ? 'Workspace member' : 'Unassigned');
@@ -33,7 +33,7 @@ function desktopData(api, view) {
     if (path === '/history') return { title: item.title || 'Untitled conversation', cells: [item.is_archived ? 'Archived' : 'Active', state.workspace.name, updated], route: route('/chat', item.id, 'conversation') };
     if (path === '/sources' && item.connector_type) return { title: item.display_name, cells: [cap(item.connector_type), cap(item.status), updated], action: 'connector:' + item.id };
     if (path === '/sources') return item.repository ? { title: item.repository, cells: ['GitHub', 'Connected', updated], route: '/github' } : { title: item.file_name || 'Untitled file', cells: ['File', fileStatus(item), updated], action: 'download:' + item.id };
-    if (path === '/team') return { title: first(item, 'full_name', 'email', 'handle') || 'Workspace member', cells: [cap(item.role), item.status === 'pending' ? 'Invited' : item.status ? cap(item.status) : 'Active', updated] };
+    if (path === '/team') return { title: first(item, 'full_name', 'email', 'handle') || (ordinal ? `Workspace member ${ordinal}${item.role ? ', ' + cap(item.role) : ''}` : 'Workspace member'), cells: [cap(item.role), item.status === 'pending' ? 'Invited' : item.status ? cap(item.status) : 'Active', updated] };
     return { title: `${(item.issue_number || item.number) ? '#' + (item.issue_number || item.number) + '  ' : ''}${item.title || 'Issue'}`, cells: [cap(item.state), item.author_login ? '@' + item.author_login : '—', updated], action: 'external:' + (item.html_url || item.url || '') };
   }
 
@@ -50,7 +50,12 @@ function desktopData(api, view) {
         return !query || `#${item.issue_number || item.number} ${item.title} @${item.author_login || ''}`.toLowerCase().includes(query);
       });
     }
-    let rows = items.map(item => ({ item, ...makeRow(path, item, state) })).filter(({ item, cells }) => {
+    // Number unnamed members within this list so each row gets a distinct name.
+    let unnamedMembers = 0;
+    let rows = items.map(item => {
+      const unnamed = path === '/team' && !item.status && !first(item, 'full_name', 'email', 'handle');
+      return { item, ...makeRow(path, item, state, unnamed ? ++unnamedMembers : undefined) };
+    }).filter(({ item, cells }) => {
       if (state.filter && !cells.includes(state.filter)) return false;
       if (path === '/tasks' && state.tab === 'Assigned to me') return item.owner_user_id === state.user;
       if (path === '/tasks' && state.tab === 'Others') return !!item.owner_user_id && item.owner_user_id !== state.user;

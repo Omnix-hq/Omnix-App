@@ -44,3 +44,50 @@ test('desktop GitHub searches the full section before paging or sorting', () => 
   assert.equal(model({tab: 'Pull requests', filter: 'Draft'}).total, 1);
   assert.equal(model({phone: true}).rows.length, 25);
 });
+
+test('unnamed team members get distinct labels numbered within each list', () => {
+  const teamState = { tab: 'Members', workspace: { name: 'Engineering' } };
+  const items = [
+    { id: 'a', role: 'editor' },
+    { id: 'b', role: 'editor' },
+    { id: 'c', role: 'viewer', full_name: 'Ada Lovelace' },
+  ];
+  const titles = () => data.records('/team', items, teamState).rows.map(row => row.title);
+  assert.deepEqual(titles(), ['Workspace member 1, Editor', 'Workspace member 2, Editor', 'Ada Lovelace']);
+  // A second rendering of the same list starts its own numbering.
+  assert.deepEqual(titles(), ['Workspace member 1, Editor', 'Workspace member 2, Editor', 'Ada Lovelace']);
+});
+
+test('unnamed member numbering restarts at 1 for a different workspace with its own members', () => {
+  const engineering = [
+    { id: 'eng-uuid-1', role: 'editor' },
+    { id: 'eng-uuid-2', role: 'editor' },
+  ];
+  const design = [
+    { id: 'design-uuid-1', role: 'admin' },
+    { id: 'design-uuid-2', role: 'admin' },
+  ];
+  const titles = (workspace, items) => data.records('/team', items, { tab: 'Members', workspace: { name: workspace } }).rows.map(row => row.title);
+  assert.deepEqual(titles('Engineering', engineering), ['Workspace member 1, Editor', 'Workspace member 2, Editor']);
+  assert.deepEqual(titles('Design', design), ['Workspace member 1, Admin', 'Workspace member 2, Admin']);
+  // Labels show the role only, never the member ID.
+  for (const title of [...titles('Engineering', engineering), ...titles('Design', design)]) {
+    assert.doesNotMatch(title, /uuid/);
+  }
+});
+
+test('team labels keep name, email and handle precedence and unnamed invitations unchanged', () => {
+  const teamState = { tab: 'Members', workspace: { name: 'Engineering' } };
+  const items = [
+    { id: 'p', role: 'editor', full_name: 'Grace Hopper', email: 'grace@example.com', handle: 'grace' },
+    { id: 'q', role: 'editor', email: 'linus@example.com', handle: 'linus' },
+    { id: 'r', role: 'viewer', handle: 'ken' },
+    { id: 't', role: 'viewer' },
+  ];
+  const rows = data.records('/team', items, teamState).rows.map(row => row.title);
+  assert.deepEqual(rows, ['Grace Hopper', 'linus@example.com', 'ken', 'Workspace member 1, Viewer']);
+  // An unnamed invitation keeps the plain label and is not numbered.
+  const invitations = [{ id: 's', role: 'editor', status: 'pending' }];
+  const invited = data.records('/team', invitations, { tab: 'Invitations', workspace: { name: 'Engineering' } }).rows.map(row => row.title);
+  assert.deepEqual(invited, ['Workspace member']);
+});

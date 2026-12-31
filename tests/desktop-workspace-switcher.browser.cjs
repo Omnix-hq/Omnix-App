@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const checkNativeEvidence = require('./native-evidence.browser.cjs');
 const checkSparkPanel = require('./spark.browser.cjs');
+const checkTeamMembers = require('./team-members.browser.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, '../src-tauri/src', file), 'utf8');
 const assets = ['desktop_icons', 'desktop_views', 'desktop_settings_view', 'desktop_data', 'desktop_ui']
   .map(name => read(name + '.js')).join('\n');
@@ -218,5 +219,6 @@ async function check(browser, width, theme) {
     await check(browser, 1280, 'light');
     await check(browser, 360, 'dark');
     await checkChat(browser);
+    await checkTeamMembers(browser);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
