@@ -2026,7 +2026,12 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'model': choices('Answer mode', Object.keys(modes), 'context-value:', phone ? undefined : target); break;
         case 'context-value': state.modeLabel = value; state.contextLabel = value === 'Auto' ? 'Workspace context' : value; closeDialog(); render(); break;
         case 'attach': root.getElementById('attach')?.click(); break;
-        case 'detach': state.attachments.splice(Number(value), 1); render(); break;
+        case 'detach': {
+          const index = Number(value);
+          state.attachments.splice(index, 1);
+          updateAttachments(root.activeElement === target ? index : null);
+          break;
+        }
         case 'starter': state.draft = 'Summarize release readiness.'; saveDraft(state.draft); render(); root.getElementById('draft')?.focus(); break;
         case 'stop': activeStream?.abort(); break;
         case 'chat-retry': await sendChat(lastPrompt); break;
@@ -2262,12 +2267,28 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (target.id === 'palette-query') paletteItems(target.value);
   }
 
+  function updateAttachments(focusIndex = null) {
+    const count = state.attachments.length;
+    const strip = root.querySelector('#composer .file-strip');
+    strip.innerHTML = v.attachmentButtons(state.attachments);
+    strip.hidden = !count;
+    if (focusIndex !== null) {
+      const next = strip.children[Math.min(focusIndex, count - 1)] || root.querySelector('[data-action="attach"]');
+      next.focus({ preventScroll: true });
+    }
+    root.getElementById('attachment-count').textContent = !count ? 'No files selected'
+      : count === 1 ? '1 file selected' : count + ' files selected';
+  }
+
   async function change(event) {
     const target = event.target;
     try {
       if (target.id === 'attach') {
-        if (target.files[0] && state.attachments.length < 10) state.attachments.push(target.files[0]);
-        render();
+        if (target.files[0] && state.attachments.length < 10) {
+          state.attachments.push(target.files[0]);
+          updateAttachments();
+        }
+        target.value = '';
       }
       if (target.id === 'native-photo' && target.files[0]) await savePhoto(target.files[0]);
       if (target.dataset.nativePref) {

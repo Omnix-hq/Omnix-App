@@ -82,9 +82,55 @@ async function check(browser) {
   } finally { await page.close(); }
 }
 
+async function checkAttachments(browser, platform) {
+  const phone = platform !== 'macos';
+  const page = await browser.newPage(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true } : {});
+  page.setDefaultTimeout(5000);
+  const draft = page.locator('#draft');
+  const composer = page.locator('#composer');
+  const attach = composer.getByRole('button', { name: 'Attach file' });
+  const text = '\nKeep this draft';
+  try {
+    await openWorkspace(page, { platform });
+    await draft.fill(text);
+    await draft.press('Tab');
+    const status = composer.getByRole('status');
+    assert.equal(await status.count(), 1);
+    const region = await status.elementHandle();
+    assert.equal(await region.textContent(), '');
+    async function checkSelection(message, focused) {
+      assert.equal(await region.textContent(), message);
+      assert.equal(await draft.inputValue(), text);
+      assert.ok(await focused.evaluate(node => node.matches(':focus')));
+    }
+    async function add(name) {
+      const picker = page.waitForEvent('filechooser');
+      if (phone) await attach.tap();
+      else await page.keyboard.press('Enter');
+      await (await picker).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+    }
+    const first = composer.getByRole('button', { name: 'first.txt' });
+    const second = composer.getByRole('button', { name: 'second.txt' });
+    await add('first.txt');
+    await checkSelection('1 file selected', attach);
+    await add('second.txt');
+    await checkSelection('2 files selected', attach);
+    if (phone) await first.tap();
+    else await first.press('Space');
+    await checkSelection('1 file selected', second);
+    if (phone) await second.tap();
+    else await page.keyboard.press('Enter');
+    await checkSelection('No files selected', attach);
+    console.log('Composer attachment announcements passed:', platform);
+  } finally { await page.close(); }
+}
+
 if (require.main === module) {
   (async () => {
     const browser = await chromium.launch();
-    try { await check(browser); } finally { await browser.close(); }
+    try {
+      await check(browser);
+      for (const platform of ['macos', 'android', 'ios']) await checkAttachments(browser, platform);
+    } finally { await browser.close(); }
   })().catch(error => { console.error(error); process.exitCode = 1; });
 }

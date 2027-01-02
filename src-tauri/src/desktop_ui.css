@@ -80,6 +80,7 @@ kbd{font:600 11px/1.2 inherit;font-family:inherit;border:1px solid var(--line);b
 .composer textarea:focus{outline:0}
 .composer:focus-within{border-color:#6686aa}
 .composer .tools{flex-wrap:nowrap}
+.composer .file-strip{display:contents}
 .chat-start{max-width:745px;margin:95px auto 0}
 .chat-start p,.message p{margin-top:7px}
 .chat-start .composer{margin-top:22px}
