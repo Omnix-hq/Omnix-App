@@ -143,6 +143,9 @@ input, select, textarea {
 #goal { margin-bottom: 1rem; }
 textarea { display: block; resize: vertical; }
 .hint { margin-top: .4rem; }
+#source-help { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
+#source-help span { flex: 1 1 15rem; }
+#source-count { font-weight: 650; font-variant-numeric: tabular-nums; }
 .form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; margin: 1rem 0; }
 .actions { flex-wrap: wrap; margin-top: 1rem; }
 .detail-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }

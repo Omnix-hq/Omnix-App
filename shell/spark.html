@@ -45,7 +45,10 @@
           <input id="goal" name="goal" required maxlength="240" placeholder="Track changes to the release notes">
           <label for="sources">Sources</label>
           <textarea id="sources" name="sources" rows="4" maxlength="5300" required aria-describedby="source-help" placeholder="https://example.org/release-notes"></textarea>
-          <p class="hint" id="source-help">Add up to five public HTTPS URLs, one per line. Use the final address without query parameters.</p>
+          <p class="hint" id="source-help">
+            <span>Add up to five public HTTPS URLs, one per line. Use the final address without query parameters.</span>
+            <output id="source-count" for="sources">0 of 5</output>
+          </p>
           <div class="form-pair">
             <div>
               <label for="schedule">Check frequency</label>

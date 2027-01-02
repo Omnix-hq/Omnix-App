@@ -51,9 +51,13 @@ async function check(browser, width, colorScheme) {
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const fits = async () => assert.equal(await page.evaluate(() =>
     document.documentElement.scrollWidth <= innerWidth), true);
+  const sources = page.locator('#sources');
+  const count = page.locator('#source-count');
+  assert.equal(await count.textContent(), '0 of 5');
   await click('Use quick test example');
+  assert.equal(await count.textContent(), '1 of 5');
   assert.equal(await page.locator('#schedule').inputValue(), 'quick');
-  assert.equal(await page.locator('#sources').inputValue(), 'https://example.org/');
+  assert.equal(await sources.inputValue(), 'https://example.org/');
   await fits();
   await page.locator('#sources').fill([
     'https://example.org/', 'https://example.org/shrink', 'https://example.org/grow', 'https://example.org/empty',
@@ -82,6 +86,16 @@ async function check(browser, width, colorScheme) {
   await click('Delete task');
   await page.locator('#dialog-submit').click();
   await page.getByText('No tasks yet').waitFor();
+  assert.equal(await count.textContent(), '0 of 5');
+  await sources.fill('  https://example.org/a  \n  \nhttps://example.org/b\n');
+  assert.equal(await count.textContent(), '2 of 5');
+  const urls = Array.from({ length: 6 }, (_, i) => 'https://example.org/' + i);
+  await sources.fill(urls.join('\n'));
+  assert.equal(await count.textContent(), '6 of 5 (over limit)');
+  assert.equal(await sources.inputValue(), urls.join('\n'));
+  await fits();
+  await sources.fill(urls.slice(0, 5).join('\n'));
+  assert.equal(await count.textContent(), '5 of 5');
   const calls = await page.evaluate(() => window.calls);
   assert.equal(calls[0].quick, true);
   assert.equal(calls[0].daily, false);
