@@ -72,7 +72,7 @@ These screens use sample workspaces. The chat preview uses the mobile interface 
 
 ## Use Omnix
 
-Sign in and choose a workspace. Search for a runbook, decision, or discussion, or ask a question in chat and open the linked sources when the answer includes them. Search previews highlight the exact text you entered, ignoring capitalization. Use Inbox to follow mentions and return to work that needs your attention. Track tasks in a list or on a board.
+Sign in and choose a workspace. Search for a runbook, decision, or discussion, or ask a question in chat and open the linked sources when the answer includes them. Search previews highlight the exact text you entered, ignoring capitalization. If more matches are available, choose **Load more results** to see the next page with your filters applied. Use Inbox to follow mentions and return to work that needs your attention. Track tasks in a list or on a board.
 
 After signing in on mobile, look for **Omux** in the upper right of the new chat screen. From an open conversation, go back to new chat to see it. Start typing in chat or tap a suggestion to edit it before sending. Open the top-left menu for recent chats, Search, Inbox, Discussions, Decisions and Workspace tools. Tap the workspace name on Home or Discussions to switch spaces. Tap each parent’s arrow to reveal the next level of accessible subspaces. An open menu updates when the workspace list or profile photo finishes loading. Android launcher shortcuts can open chat, Search, or Omux directly.
 

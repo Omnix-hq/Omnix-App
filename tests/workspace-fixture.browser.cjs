@@ -82,9 +82,108 @@ async function check(browser) {
   } finally { await page.close(); }
 }
 
+function searchTransport() {
+  const workspaces = [{ id: 'studio', name: 'Studio' }, { id: 'design', name: 'Design' }];
+  window.searchRequests = [];
+  return {
+    context: () => ({ user: 'sample', workspace: 'studio' }),
+    async get(url) {
+      if (url === '/workspaces' || url === '/workspaces/hierarchy') return workspaces;
+      const { pathname, searchParams } = new URL(url, location.origin);
+      if (!pathname.endsWith('/search')) return [];
+      // Keep responses under the test's control, even when the caller aborts.
+      const params = [pathname, searchParams.get('q'), searchParams.get('cursor') ?? '0'];
+      return new Promise((resolve, reject) => window.searchRequests.push({ params, resolve, reject }));
+    },
+  };
+}
+
+async function checkSearchPages(browser, platform) {
+  const page = await browser.newPage({ viewport: { width: platform === 'android' ? 360 : 1280, height: 780 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await openWorkspace(page, { platform, start: '/search', transport: searchTransport });
+    const input = page.getByRole('searchbox');
+    const results = page.locator('#search-results');
+    const titles = () => results.locator('button.record-row strong').allTextContents();
+    const more = results.getByRole('button', { name: 'Load more results' });
+    const task = { type: 'task', id: '1', title: 'Write the brief', url: '/tasks?id=1' };
+    const decision = { type: 'decision', id: '1', title: 'Approve the brief', url: '/decisions?id=1' };
+    async function request(query, cursor, workspace = 'studio') {
+      const pending = await page.waitForFunction(() => window.searchRequests.shift());
+      assert.deepEqual(await pending.evaluate(r => r.params), ['/workspaces/' + workspace + '/search', query, String(cursor)]);
+      return data => pending.evaluate((r, value) => value ? r.resolve(value) : r.reject(new Error('Offline')), data);
+    }
+
+    await input.fill('brief');
+    const first = await request('brief', 0);
+    await first({ items: [task], pagination: { next_cursor: 17 } });
+    await results.getByText(task.title, { exact: true }).waitFor();
+    assert.ok(await more.isVisible(), 'A next cursor should expose Load more results');
+    await more.click();
+    const failed = await request('brief', 17);
+    assert.ok(await results.getByRole('button', { name: 'Loading more…' }).isDisabled());
+    await failed(null);
+    assert.deepEqual(await titles(), [task.title]);
+    await results.getByRole('button', { name: 'Retry' }).click();
+    const retry = await request('brief', 17);
+    if (platform === 'linux') {
+      await page.locator('.segments').getByRole('button', { name: 'Decisions' }).click();
+      assert.deepEqual(await titles(), []);
+    }
+    await retry({ items: [task, decision], pagination: { next_cursor: 17 } });
+    if (platform === 'linux') {
+      assert.deepEqual(await titles(), [decision.title]);
+      await page.locator('.segments').getByRole('button', { name: 'All results' }).click();
+    }
+    assert.deepEqual(await titles(), [task.title, decision.title]);
+    assert.equal(await more.count(), 0);
+
+    await input.fill('old');
+    const old = await request('old', 0);
+    await old({ items: [task], pagination: { next_cursor: 3 } });
+    await more.click();
+    const late = await request('old', 3);
+    await input.fill('new');
+    const current = await request('new', 0);
+    await current({ items: [decision], pagination: { next_cursor: 9 } });
+    await late({ items: [task] });
+    assert.deepEqual(await titles(), [decision.title]);
+    await more.click();
+    const cleared = await request('new', 9);
+    await input.clear();
+    await cleared({ items: [task], pagination: { next_cursor: 10 } });
+    assert.deepEqual(await titles(), []);
+    assert.equal(await more.count(), 0);
+    if (platform === 'linux') {
+      await input.fill('plan');
+      const studio = await request('plan', 0);
+      await studio({ items: [task], pagination: { next_cursor: 5 } });
+      await more.click();
+      const previous = await request('plan', 5);
+      await page.locator('.workspaceButton').click();
+      await page.getByRole('button', { name: 'Switch to Design', exact: true }).click();
+      await input.fill('plan');
+      const design = await request('plan', 0, 'design');
+      await design({ decisions: [decision] });
+      await previous({ items: [task], pagination: { next_cursor: 6 } });
+      assert.deepEqual(await titles(), [decision.title]);
+      assert.equal(await more.count(), 0);
+    }
+    assert.deepEqual(errors, []);
+    console.log('Search pagination passed for ' + platform);
+  } finally { await page.close(); }
+}
+
 if (require.main === module) {
   (async () => {
     const browser = await chromium.launch();
-    try { await check(browser); } finally { await browser.close(); }
+    try {
+      await check(browser);
+      await checkSearchPages(browser, 'linux');
+      await checkSearchPages(browser, 'android');
+    } finally { await browser.close(); }
   })().catch(error => { console.error(error); process.exitCode = 1; });
 }

@@ -61,6 +61,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   let searchRequest;
   let searchTimer;
   let searchItems = [];
+  let searchCursor = null;
   let searchError = '';
   let searchPending = false;
   let sidebarRequest;
@@ -999,7 +1000,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           inboxData();
         }
       } else if (path === '/search') {
-        resetSearch();
+        requestSearch();
       } else if (path === '/analytics') {
         const requests = ['/history', '/decisions', '/tasks'].map(route => data.list(route, workspace.id, pending.signal));
         const results = await Promise.all(requests.map(read => phone ? read.catch(error => {
@@ -1128,9 +1129,18 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const days = Number.parseInt(state.period.match(/\d+/)?.[0] || '0', 10);
     const from = Date.now() - days * 86400000;
     const visible = searchItems.filter(item => (!type || item.label === type) && (!state.filter || item.label === state.filter) && (!days || Date.parse(item.updated_at || item.created_at) >= from));
-    target.innerHTML = v.searchResults(state, visible, searchPending, searchError);
+    if (searchCursor === null) {
+      target.innerHTML = v.searchResults(state, visible, searchPending, searchError);
+    } else {
+      const rows = visible.length ? v.searchResults(state, visible, false, '')
+        : v.state('Search', 'No matches on the pages loaded so far', 'Load more results or change your filters.');
+      const notice = searchError ? v.notice('Could not load more results', searchError) : '';
+      const label = searchPending ? 'Loading more…' : searchError ? 'Retry' : 'Load more results';
+      const more = v.button(label, 'search-more', '', '', false, searchPending ? 'disabled' : '');
+      target.innerHTML = rows + notice + v.tools(more);
+    }
     const query = state.query.trim();
-    if (!query || searchPending || searchError) return;
+    if (!query || !visible.length) return;
     const pattern = new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu');
     target.querySelectorAll('button.record-row > .grow').forEach((body, index) => {
       const item = visible[index];
@@ -1152,31 +1162,49 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     });
   }
 
-  function resetSearch() {
+  function requestSearch(cursor = 0) {
     searchRequest?.abort();
     clearTimeout(searchTimer);
-    searchItems = [];
+    if (!cursor) {
+      searchItems = [];
+      searchCursor = null;
+    }
     searchError = '';
     const query = state.query.trim();
     searchPending = !!query;
     paintSearch();
     if (!query) return;
     const workspace = state.workspace.id;
+    const scope = scopeKey();
     const pending = new AbortController();
     searchRequest = pending;
-    searchTimer = setTimeout(async () => {
+    const current = () => !pending.signal.aborted && scope === scopeKey() && api.context()?.user === state.user;
+    async function load() {
       try {
-        const items = await data.search(workspace, query, pending.signal);
-        if (!pending.signal.aborted) searchItems = items;
+        const page = await data.search(workspace, query, pending.signal, cursor);
+        if (!current()) return;
+        const combined = new Map();
+        for (const item of [...searchItems, ...page.items]) {
+          combined.set(item.type + ':' + (item.id ?? item.route), item);
+        }
+        searchItems = [...combined.values()];
+        searchCursor = page.nextCursor;
       } catch (error) {
-        if (!pending.signal.aborted) searchError = errorMessage(error);
+        if (!current()) return;
+        if ([401, 403, 404].includes(error?.status)) {
+          searchItems = [];
+          searchCursor = null;
+        }
+        searchError = errorMessage(error);
       } finally {
-        if (!pending.signal.aborted) {
+        if (current()) {
           searchPending = false;
           paintSearch();
         }
       }
-    }, 200);
+    }
+    if (cursor) load();
+    else searchTimer = setTimeout(load, 200);
   }
 
   function showMessage(text) {
@@ -1993,12 +2021,15 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           closeDialog(); loadPage();
           break;
         }
-        case 'search-retry': resetSearch(); break;
+        case 'search-retry': requestSearch(); break;
+        case 'search-more':
+          if (searchCursor !== null && !searchPending) requestSearch(searchCursor);
+          break;
         case 'search-query': {
           const query = root.getElementById('palette-query')?.value || '';
           navigate('/search', { focus: true });
           state.query = query;
-          render(); resetSearch();
+          render(); requestSearch();
           break;
         }
         case 'evidence':
@@ -2257,7 +2288,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       feed.innerHTML = v.decisionFeed(state, data.records('/decisions', data.array(pageData), state));
       feed.scrollTop = 0;
     }
-    if (target.id === 'search') { state.query = target.value; resetSearch(); }
+    if (target.id === 'search') { state.query = target.value; requestSearch(); }
     if (target.id === 'workspace-query') paintWorkspaces();
     if (target.id === 'palette-query') paletteItems(target.value);
   }

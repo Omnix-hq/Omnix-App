@@ -123,6 +123,7 @@ td button.plain{padding-left:0;text-align:left;white-space:normal}
 .search-input{position:relative}
 .search-input svg{position:absolute;left:12px;top:11px;pointer-events:none;color:var(--sub)}
 .search-input input{width:100%;padding-left:37px}
+#search-results > * + * { margin-top: 12px; }
 .state{min-height:270px;display:grid;align-content:center;justify-items:center;text-align:center;gap:9px}
 .state p{max-width:42ch}
 .state svg,.icon-bubble{color:var(--blue);background:var(--blue-soft);padding:8px;width:34px;height:34px;border-radius:8px;flex:none}
